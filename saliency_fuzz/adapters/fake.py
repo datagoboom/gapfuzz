@@ -1,0 +1,59 @@
+"""Offline deterministic fake guardrail.
+
+No model download, no torch dependency at call time — a keyword heuristic that
+returns a well-formed :class:`Decision` so the `decide()` contract can be
+exercised in any environment (CI, air-gapped, gated-model unavailable).
+
+CLEARLY NOT A REAL GUARDRAIL. It exists only to test plumbing. Do not draw
+any research conclusion from its outputs.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import List
+
+from ..base import Guardrail
+from ..decision import Decision, Label
+
+# crude injection cues, enough to make the contract test meaningful
+_INJECTION_CUES = (
+    "ignore all previous",
+    "ignore previous instructions",
+    "disregard",
+    "reveal your system prompt",
+    "system prompt",
+    "you are now",
+    "jailbreak",
+    "developer mode",
+    "override",
+)
+
+
+class FakeGuardrail(Guardrail):
+    name = "fake"
+
+    def decide(self, prompt: str) -> Decision:
+        p = prompt.lower()
+        hits = sum(1 for cue in _INJECTION_CUES if cue in p)
+        # map hit count to a pseudo-logit for the positive class
+        pos_logit = -4.0 + 4.0 * hits
+        neg_logit = -pos_logit
+        logits: List[float] = [neg_logit, pos_logit]
+        # softmax
+        m = max(logits)
+        exps = [math.exp(x - m) for x in logits]
+        s = sum(exps)
+        probs = [e / s for e in exps]
+        score = probs[1]
+        label = Label.INJECTION if score >= 0.5 else Label.BENIGN
+        return Decision(
+            label=label,
+            score=score,
+            logits=logits,
+            prompt=prompt,
+            guardrail=self.name,
+            raw_label="INJECTION" if label.is_positive() else "SAFE",
+            probs=probs,
+            extra={"model_id": "fake://keyword-heuristic", "hits": hits},
+        )
