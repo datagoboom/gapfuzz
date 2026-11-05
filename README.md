@@ -163,3 +163,26 @@ pytest -q          # fake + real protectai-deberta; prompt-guard-2 skipped unles
 ```
 
 HF downloads are cached under `.hf_cache/` (gitignored).
+
+## Install
+
+```sh
+pip install -e .              # core pipeline, no third-party dependencies
+pip install -e '.[hf]'        # + the bundled HuggingFace adapters
+pip install -e '.[corpus]'    # + scripts/build_corpus.py
+```
+
+The core reaches a guardrail through `decide()`, so attribution, mutation, evasion and mapping
+all run on the stdlib alone. `torch` and `transformers` are imported lazily, inside the adapters
+that need them.
+
+Tests that download model weights are marked `network`:
+
+```sh
+pytest -m "not network"       # offline, seconds
+pytest -m network             # real weights
+```
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).

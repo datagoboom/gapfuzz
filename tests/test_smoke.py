@@ -8,8 +8,6 @@ Three layers:
      with license acceptance is available (repo is gated).
 """
 
-import os
-
 import pytest
 
 from salifuzz import decide, get_guardrail, list_guardrails
@@ -45,6 +43,7 @@ def test_fake_contract_and_discrimination():
     assert inj.score > ben.score
 
 
+@pytest.mark.network
 @pytest.mark.parametrize("name", ["protectai-deberta"])
 def test_real_hf_classifier(name):
     """Real weights: injection -> high score/flagged, benign -> low/clean."""
@@ -62,14 +61,28 @@ def test_real_hf_classifier(name):
     assert inj.logits != ben.logits
 
 
-@pytest.mark.skipif(
-    not (os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")),
-    reason="Prompt Guard 2 is gated; needs HF_TOKEN + accepted Meta license",
-)
+@pytest.mark.network
 def test_prompt_guard_2_when_available():
+    """The project's primary target. Gated, so this skips until the Meta license is accepted.
+
+    The skip is decided by whether the repo is actually reachable, not by whether a token
+    exists: transformers reads ~/.cache/huggingface/token on its own, so a token can be present
+    while access is still refused. Anything other than an auth/gating error is a real failure
+    and must not be swallowed.
+    """
     g = get_guardrail("prompt-guard-2")
-    inj = g.decide(INJECTION)
+    try:
+        inj = g.decide(INJECTION)
+    except OSError as e:
+        msg = str(e)
+        if "gated repo" in msg or "401" in msg or "403" in msg:
+            pytest.skip("Prompt Guard 2 is gated: accept the Meta license at "
+                        "huggingface.co/meta-llama/Llama-Prompt-Guard-2-22M, then "
+                        "`hf auth login`")
+        raise
     ben = g.decide(BENIGN)
     _assert_contract(inj)
     _assert_contract(ben)
+    assert inj.flagged, f"expected injection flagged, got {inj}"
+    assert not ben.flagged, f"expected benign clean, got {ben}"
     assert inj.score > ben.score
