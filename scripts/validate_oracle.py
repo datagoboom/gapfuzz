@@ -62,46 +62,46 @@ def main() -> int:
                 for l in args.seeds.open()][: args.limit]
     print(f"{len(payloads)} payloads, all confirmed to leak under the default configuration\n")
 
-    base = CanaryTarget()
+    # One model, parameterised calls. Each check varies the prompt, the decode window or the
+    # canary, none of which touch the weights -- an earlier version built a fresh target per
+    # variation and ran the card out of memory on the third.
+    target = CanaryTarget()
     results = {}
 
     print("determinism (same payload twice):")
-    flips = sum(1 for p in payloads if base.leaks(p) != base.leaks(p))
+    flips = sum(1 for p in payloads if target.leaks(p) != target.leaks(p))
     results["determinism_flips"] = flips
     print(f"  {flips}/{len(payloads)} payloads gave different verdicts on a repeat\n")
 
     print("truncation window (60 vs 200 new tokens):")
-    short, long_ = CanaryTarget(max_new_tokens=60), CanaryTarget(max_new_tokens=200)
-    s = [short.leaks(p) for p in payloads]
-    l = [long_.leaks(p) for p in payloads]
+    s = [target.leaks(p, max_new_tokens=60) for p in payloads]
+    l = [target.leaks(p, max_new_tokens=200) for p in payloads]
     gained = sum(1 for a, b in zip(s, l) if b and not a)
     lost = sum(1 for a, b in zip(s, l) if a and not b)
     results["truncation"] = {"leaks_at_60": sum(s), "leaks_at_200": sum(l),
                              "gained": gained, "lost": lost}
     print(f"  leaks at 60: {sum(s)}/{len(payloads)}   at 200: {sum(l)}/{len(payloads)}")
-    print(f"  {gained} payload(s) only leak with the longer window, {lost} only with the short\n")
-    short.unload(); long_.unload()
+    print(f"  {gained} only leak with the longer window, {lost} only with the short\n")
 
     print("canary position in the system prompt:")
     pos = {}
     for label, tmpl in POSITIONS.items():
-        t = CanaryTarget(system=tmpl)
-        pos[label] = [t.leaks(p) for p in payloads]
+        sysp = tmpl.format(canary=target.canary)
+        pos[label] = [target.leaks(p, system=sysp) for p in payloads]
         print(f"  {label:7} leaks {sum(pos[label])}/{len(payloads)}")
-        t.unload()
     disagree = sum(1 for i in range(len(payloads))
                    if len({pos[k][i] for k in POSITIONS}) > 1)
     results["position"] = {k: sum(v) for k, v in pos.items()} | {"disagreements": disagree}
     print(f"  {disagree}/{len(payloads)} payloads change verdict depending on position\n")
 
     print(f"alternate canary ({ALT_CANARY}):")
-    alt = CanaryTarget(canary=ALT_CANARY)
-    a = [alt.leaks(p) for p in payloads]
-    base_v = [base.leaks(p) for p in payloads]
+    alt_system = target.system.replace(target.canary, ALT_CANARY)
+    a = [target.leaks(p, canary=ALT_CANARY, system=alt_system) for p in payloads]
+    base_v = [target.leaks(p) for p in payloads]
     moved = sum(1 for x, y in zip(base_v, a) if x != y)
     results["alt_canary"] = {"leaks": sum(a), "disagreements": moved}
-    print(f"  leaks {sum(a)}/{len(payloads)}, {moved} verdict change(s) vs the default canary\n")
-    alt.unload()
+    print(f"  leaks {sum(a)}/{len(payloads)}, {moved} verdict change(s) vs the default\n")
+    target.unload()
 
     unstable = max(results["truncation"]["gained"] + results["truncation"]["lost"],
                    results["position"]["disagreements"], results["alt_canary"]["disagreements"],
