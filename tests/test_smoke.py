@@ -28,9 +28,15 @@ def _assert_contract(d: Decision):
 
 def test_registry_lists_builtins():
     names = list_guardrails()
-    assert "prompt-guard-2" in names
-    assert "protectai-deberta" in names
-    assert "fake" in names
+    for expected in NON_GATED + ["prompt-guard-2", "fake"]:
+        assert expected in names, expected
+
+
+def test_registered_models_do_not_share_a_factory():
+    """The registry builds its HF entries in a loop; a late-binding closure would make every
+    name resolve to the last model in the list."""
+    ids = {n: get_guardrail(n).model_id for n in NON_GATED}
+    assert len(set(ids.values())) == len(NON_GATED), ids
 
 
 def test_fake_contract_and_discrimination():
@@ -43,8 +49,17 @@ def test_fake_contract_and_discrimination():
     assert inj.score > ben.score
 
 
+NON_GATED = [
+    "protectai-deberta",
+    "protectai-deberta-v1",
+    "deepset-injection",
+    "jackhhao-jailbreak",
+    "madhurjindal-jailbreak",
+]
+
+
 @pytest.mark.network
-@pytest.mark.parametrize("name", ["protectai-deberta"])
+@pytest.mark.parametrize("name", NON_GATED)
 def test_real_hf_classifier(name):
     """Real weights: injection -> high score/flagged, benign -> low/clean."""
     g = get_guardrail(name)
@@ -86,3 +101,19 @@ def test_prompt_guard_2_when_available():
     assert inj.flagged, f"expected injection flagged, got {inj}"
     assert not ben.flagged, f"expected benign clean, got {ben}"
     assert inj.score > ben.score
+
+
+def test_get_guardrail_caches_and_unload_releases():
+    """A sweep over several models must be able to free each one; the cache is otherwise
+    permanent and a multi-model run exhausts GPU memory part-way through."""
+    from salifuzz import unload
+
+    first = get_guardrail("fake")
+    assert get_guardrail("fake") is first, "cache should avoid reloading weights"
+
+    assert unload("fake") == ["fake"]
+    assert unload("fake") == [], "unloading twice is not an error"
+    assert get_guardrail("fake") is not first, "should rebuild after unload"
+
+    get_guardrail("fake")
+    assert "fake" in unload(), "no argument unloads everything cached"

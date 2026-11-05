@@ -1,4 +1,9 @@
-"""Meta Prompt Guard 2 adapter: the project's primary target guardrail.
+"""Meta Prompt Guard 2 adapter.
+
+Not the project's reference model. Both repos are `gated: manual`, so access needs a Meta
+review rather than just a licence click, and nothing here can be reproduced by someone waiting
+on that. The non-gated classifiers in the registry are the reference targets; this adapter
+stays because Prompt Guard 2 is still worth measuring once access lands.
 
 Model cards:
   - meta-llama/Llama-Prompt-Guard-2-86M

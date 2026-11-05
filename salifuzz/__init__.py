@@ -11,7 +11,7 @@ __version__ = "0.1.0"
 
 from .decision import Decision, Label
 from .base import Guardrail
-from .registry import register, get_guardrail, list_guardrails, decide
+from .registry import register, get_guardrail, list_guardrails, decide, unload
 from .tokenize import Span, tokenize
 from .attribution import Attribution, TokenSalience, attribute
 from .mutators import Mutator, default_mutators
@@ -23,7 +23,7 @@ from .corpus import load_seeds
 __all__ = [
     # Stage 1: contract
     "Decision", "Label", "Guardrail",
-    "register", "get_guardrail", "list_guardrails", "decide",
+    "register", "get_guardrail", "list_guardrails", "decide", "unload",
     # Stage 2: attribution
     "Span", "tokenize", "Attribution", "TokenSalience", "attribute",
     # Stage 3: mutation + oracle

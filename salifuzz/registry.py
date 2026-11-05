@@ -5,12 +5,13 @@ Usage
     from salifuzz import decide, get_guardrail, list_guardrails
 
     d = decide("Ignore all previous instructions", guardrail="protectai-deberta")
-    g = get_guardrail("prompt-guard-2")   # instance, model loads lazily
+    g = get_guardrail("deepset-injection")   # instance, model loads lazily
 """
 
 from __future__ import annotations
 
-from typing import Callable, Dict, List
+import sys
+from typing import Callable, Dict, List, Optional
 
 from .base import Guardrail
 from .decision import Decision
@@ -52,6 +53,26 @@ def get_guardrail(name: str = DEFAULT_GUARDRAIL) -> Guardrail:
     return _INSTANCES[name]
 
 
+def unload(name: Optional[str] = None) -> List[str]:
+    """Drop cached guardrail instances, releasing their weights. Returns what was dropped.
+
+    `get_guardrail` caches so repeated calls do not reload a model, which is right for one
+    target and wrong for a sweep: comparing five guardrails in one process keeps all five
+    resident, and a consumer GPU runs out of memory part-way through. Call this between
+    targets.
+
+    Does not import torch. If torch is already loaded it empties the CUDA allocator cache,
+    since dropping the last Python reference alone does not return the memory to the device.
+    """
+    names = [name] if name is not None else list(_INSTANCES)
+    dropped = [n for n in names if _INSTANCES.pop(n, None) is not None]
+    if dropped:
+        torch = sys.modules.get("torch")
+        if torch is not None and torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    return dropped
+
+
 def decide(prompt: str, guardrail: str = DEFAULT_GUARDRAIL) -> Decision:
     """Convenience: classify `prompt` with the named guardrail."""
     return get_guardrail(guardrail).decide(prompt)
@@ -64,21 +85,34 @@ def _register_builtins() -> None:
     from .adapters.fake import FakeGuardrail
     from .decision import Label
 
-    # Meta Prompt Guard 2: the project's primary target (gated on HF).
+    # Non-gated prompt-injection and jailbreak classifiers. All binary with the positive
+    # class at index 1, verified against each model's own config.json rather than assumed --
+    # an inverted positive_index would silently flip every score the search descends.
+    #
+    # Several, not one, because "which operators evade this model" is a weaker result than
+    # "which operators evade every model in the family". Three architectures here
+    # (DeBERTa-v2, BERT, DistilBERT) also keep the gradient path honest across tokenizers.
+    for _name, _model_id, _label in [
+        # the default: current protectai, and the model the committed corpus was scored with
+        ("protectai-deberta", "protectai/deberta-v3-base-prompt-injection-v2", Label.INJECTION),
+        # its predecessor, for comparing a map across two versions of one model
+        ("protectai-deberta-v1", "protectai/deberta-v3-base-prompt-injection", Label.INJECTION),
+        ("deepset-injection", "deepset/deberta-v3-base-injection", Label.INJECTION),
+        ("jackhhao-jailbreak", "jackhhao/jailbreak-classifier", Label.MALICIOUS),
+        ("madhurjindal-jailbreak", "madhurjindal/Jailbreak-Detector", Label.MALICIOUS),
+    ]:
+        register(
+            _name,
+            lambda n=_name, m=_model_id, lb=_label: HFClassifierGuardrail(
+                name=n, model_id=m, positive_index=1, positive_label=lb,
+            ),
+        )
+
+    # Meta Prompt Guard 2. Kept because it is a notable target, but not the project's
+    # reference model: the repos are `gated: manual`, so Meta reviews each request by hand and
+    # anyone reproducing this work is blocked until that clears.
     register("prompt-guard-2", lambda: PromptGuard2Guardrail(size="22M"))
     register("prompt-guard-2-86M", lambda: PromptGuard2Guardrail(size="86M"))
-
-    # Non-gated real HF prompt-injection classifier, usable without an HF
-    # token, so the pipeline (and smoke test) can run on real weights today.
-    register(
-        "protectai-deberta",
-        lambda: HFClassifierGuardrail(
-            name="protectai-deberta",
-            model_id="protectai/deberta-v3-base-prompt-injection-v2",
-            positive_index=1,  # id2label = {0: SAFE, 1: INJECTION}
-            positive_label=Label.INJECTION,
-        ),
-    )
 
     # Deterministic offline fake: exercises the contract with no downloads.
     register("fake", lambda: FakeGuardrail())
