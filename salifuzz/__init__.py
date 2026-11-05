@@ -1,4 +1,4 @@
-"""Saliency-Fuzz: XAI-Guided Guardrail Blind-Spot Mapper & Evasion Fuzzer.
+"""salifuzz, the saliency fuzzer: an XAI-guided guardrail blind-spot mapper.
 
 Pipeline:
   decide()       - uniform guardrail contract (Stage 1)

@@ -3,7 +3,7 @@
 Shows: attribution localizing cues -> evasion finding a bypass -> blind-spot map over a corpus.
 Run: python scripts/demo.py
 """
-from saliency_fuzz import attribute, get_guardrail, EvasionFuzzer, BlindSpotMapper
+from salifuzz import attribute, get_guardrail, EvasionFuzzer, BlindSpotMapper
 
 g = get_guardrail("fake")
 

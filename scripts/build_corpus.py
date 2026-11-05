@@ -34,7 +34,7 @@ os.environ.setdefault(
 import torch  # noqa: E402
 from datasets import load_dataset  # noqa: E402
 
-from saliency_fuzz import get_guardrail  # noqa: E402
+from salifuzz import get_guardrail  # noqa: E402
 
 # corpus-key -> HF dataset id. All must expose text + binary label {0,1}.
 CORPORA = {

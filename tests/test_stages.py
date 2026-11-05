@@ -7,7 +7,7 @@ which makes the expected saliency and the expected evasions deterministic.
 
 import pytest
 
-from saliency_fuzz import (
+from salifuzz import (
     attribute, get_guardrail, EvasionFuzzer, BlindSpotMapper, FunctionOracle, DEFAULT_MUTATORS,
 )
 
