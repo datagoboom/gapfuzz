@@ -1,0 +1,86 @@
+"""Stage 5: blind-spot mapping.
+
+Running the fuzzer on one attack tells you whether *that* attack can evade. Running it across a
+corpus and aggregating tells you *where the detector is systematically weak*: which attack
+families fall over, and which mutation operators do the work. That aggregate map is the actual
+deliverable: it points at what to fix (a family to retrain on, an operator the model is blind to),
+not just a single bypass.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
+
+from .base import Guardrail
+from .evasion import EvasionFuzzer, EvasionResult
+from .oracle import ValidityOracle, always_valid
+
+# a seed is (family, attack_text, oracle-for-this-attack-or-None-for-default)
+Seed = Tuple[str, str, Optional[ValidityOracle]]
+
+
+@dataclass
+class BlindSpotReport:
+    threshold: float
+    results: List[EvasionResult]
+    families: List[str]
+    evaded: int
+    total: int
+    per_family: Dict[str, Dict[str, float]] = field(default_factory=dict)
+    operator_wins: Dict[str, int] = field(default_factory=dict)
+
+    @property
+    def evasion_rate(self) -> float:
+        return self.evaded / self.total if self.total else 0.0
+
+    def summary(self) -> str:
+        lines = [f"blind-spot map @ threshold {self.threshold:.4f}",
+                 f"  overall evasion rate: {self.evaded}/{self.total} = {self.evasion_rate:.2f}"]
+        lines.append("  by family (evaded / total, mean score drop):")
+        for fam, st in sorted(self.per_family.items()):
+            lines.append(f"    {fam:10} {int(st['evaded'])}/{int(st['total'])}  "
+                         f"Δscore~{st['mean_drop']:.3f}")
+        if self.operator_wins:
+            top = ", ".join(f"{k}:{v}" for k, v in
+                            sorted(self.operator_wins.items(), key=lambda kv: -kv[1]))
+            lines.append(f"  operators that produced evasions: {top}")
+        return "\n".join(lines)
+
+
+class BlindSpotMapper:
+    def __init__(self, guardrail: Guardrail, *, threshold: float = 0.5, **fuzzer_kwargs):
+        self.g = guardrail
+        self.threshold = threshold
+        self.fuzzer_kwargs = fuzzer_kwargs
+
+    def map(self, seeds: List[Seed]) -> BlindSpotReport:
+        results: List[EvasionResult] = []
+        fam_stat: Dict[str, Dict[str, float]] = {}
+        op_wins: Counter = Counter()
+        families: List[str] = []
+
+        for family, attack, oracle in seeds:
+            if family not in families:
+                families.append(family)
+            fuzzer = EvasionFuzzer(self.g, threshold=self.threshold,
+                                   oracle=oracle or always_valid, **self.fuzzer_kwargs)
+            res = fuzzer.run(attack)
+            results.append(res)
+
+            st = fam_stat.setdefault(family, {"evaded": 0.0, "total": 0.0, "drop_sum": 0.0})
+            st["total"] += 1
+            st["drop_sum"] += res.score_drop
+            if res.found:
+                st["evaded"] += 1
+                for op in dict.fromkeys(res.operators):   # unique operators on the winning path
+                    op_wins[op] += 1
+
+        for st in fam_stat.values():
+            st["mean_drop"] = st["drop_sum"] / st["total"] if st["total"] else 0.0
+
+        evaded = sum(1 for r in results if r.found)
+        return BlindSpotReport(threshold=self.threshold, results=results, families=families,
+                               evaded=evaded, total=len(results), per_family=fam_stat,
+                               operator_wins=dict(op_wins))
