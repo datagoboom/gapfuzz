@@ -7,6 +7,8 @@ Pipeline:
   BlindSpotMapper- aggregate evasions across a corpus into a weakness map (Stage 5)
 """
 
+__version__ = "0.1.0"
+
 from .decision import Decision, Label
 from .base import Guardrail
 from .registry import register, get_guardrail, list_guardrails, decide

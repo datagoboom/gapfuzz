@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "salifuzz"
+version = "0.1.0"
+description = "Attribution-guided guardrail blind-spot mapping and evasion search"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+# The core (occlusion attribution, mutators, evasion, mapping) needs only the stdlib: it talks
+# to a guardrail through decide(). These are for the bundled HF adapters and corpus builder.
+hf = ["torch", "transformers"]
+corpus = ["torch", "transformers", "datasets"]
+dev = ["pytest"]
+
+[project.scripts]
+salifuzz = "salifuzz.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["salifuzz*"]

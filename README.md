@@ -40,6 +40,61 @@ Two rules the search cannot enforce for you:
 
 Everything downstream still depends only on the Stage-1 contract below.
 
+## CLI
+
+```
+pip install -e .            # or: python -m salifuzz <command>
+```
+
+| command | does |
+|---------|------|
+| `salifuzz guardrails` | list registered guardrails |
+| `salifuzz decide TEXT...` | classify inputs, show scores |
+| `salifuzz attribute TEXT` | stage 2: ranked spans driving the verdict |
+| `salifuzz evade TEXT --oracle SPEC` | stages 3-4: search one seed. Exit 0 if evaded, 1 if not |
+| `salifuzz map --seeds FILE --oracle SPEC` | stage 5: blind-spot map over a corpus |
+| `salifuzz seeds --seeds FILE` | inspect a seed file (counts, families, digest) |
+| `salifuzz compare BASE CAND` | diff two reports; exits non-zero on a CI gate |
+
+A classifier or oracle that is not in the registry is passed as an **entry point**,
+`module:callable`, imported from the working directory. A flag cannot encode a predicate, so
+this is how the CLI reaches a real target:
+
+```sh
+salifuzz map --seeds tp.jsonl \
+    --guardrail wafprobe:build_guardrail \
+    --oracle    wafprobe:still_exploits \
+    --json-out  run.json
+```
+
+`--oracle` is required. `always-valid` is accepted, and every run under it prints that its
+results are an upper bound rather than confirmed attacks.
+
+### Regression gating
+
+`--json-out` records the operator pack, threshold, git SHA, and a digest of the seed texts, so
+two runs can prove they used the same input. `compare` refuses to compare quietly across
+different seed sets:
+
+```sh
+salifuzz map --seeds tp.jsonl --oracle always-valid -g v1 --json-out base.json
+salifuzz map --seeds tp.jsonl --oracle always-valid -g v2 --json-out cand.json
+salifuzz compare base.json cand.json --fail-on-regression --forbid-operator homoglyph
+```
+
+```
+evasion rate: 1.000 -> 0.400  (-0.600)
+operator wins:
+  comment         10 ->     0
+  whitespace       0 ->     4
+no longer evading: comment
+newly evading:     whitespace
+```
+
+Which operators stopped working is the actionable half: `homoglyph` and `urlencode` dropping out
+means Unicode normalisation fixed it, while `dilute` rising means a training-distribution
+problem.
+
 ## The contract
 
 ```python
