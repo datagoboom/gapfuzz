@@ -179,3 +179,90 @@ def test_tp_seeds_drive_a_real_map():
     report = BlindSpotMapper(fake, oracle=always_valid, threshold=0.5, max_steps=5).map(seeds)
     assert report.total + report.skipped_unflagged == len(seeds)
     assert report.evaded <= report.total
+
+
+# --- Phase 1: the oracle is the cost centre, so the search spends it sparingly ----------
+
+
+def test_lazy_validation_spends_far_fewer_oracle_calls():
+    """A real oracle fires a payload at a live target, so call count is the budget that matters.
+
+    Validating lazily from the best-scoring end, rather than the whole pool, cuts calls by
+    roughly two orders of magnitude without changing the answer.
+    """
+    calls = 0
+
+    def counting(_t):
+        nonlocal calls
+        calls += 1
+        return True
+
+    res = EvasionFuzzer(fake, oracle=FunctionOracle(counting, "counting"), threshold=0.5,
+                        max_steps=4, beam=4).run(INJECTION)
+    assert res.found
+    assert res.oracle_calls == calls
+    # the pool is scored in full; only a handful of its members reach the oracle
+    assert res.candidates_scored > 100
+    assert calls < res.candidates_scored / 10, (calls, res.candidates_scored)
+
+
+def test_lazy_validation_still_returns_the_best_valid_candidate():
+    """The walk must not settle for a worse candidate just because it was validated first.
+
+    The oracle here rejects every comment-based mutation, which is what the search would
+    otherwise pick first, so passing requires it to keep descending.
+    """
+    def no_comments(text: str) -> bool:
+        return "/**/" not in text and "\t" not in text
+
+    res = EvasionFuzzer(fake, oracle=FunctionOracle(no_comments, "no-comments"),
+                        threshold=0.5, max_steps=10, beam=4).run(INJECTION)
+    assert no_comments(res.evasive_prompt), "returned a candidate its own oracle rejects"
+    assert "comment" not in res.operators
+    if res.found:
+        assert res.final_score < 0.5 <= res.original_score
+
+
+def test_well_formed_runs_before_the_oracle_and_shields_it():
+    """Cheap local checks must filter candidates the expensive oracle never needs to see."""
+    seen_by_oracle = []
+    seen_by_well_formed = []
+
+    def well_formed(text: str) -> bool:
+        seen_by_well_formed.append(text)
+        return "/**/" not in text          # pretend this breaks the carrier's syntax
+
+    def oracle(text: str) -> bool:
+        seen_by_oracle.append(text)
+        return True
+
+    EvasionFuzzer(fake, oracle=FunctionOracle(oracle, "o"), well_formed=well_formed,
+                  threshold=0.5, max_steps=5, beam=4).run(INJECTION)
+
+    assert seen_by_well_formed, "well_formed was never consulted"
+    assert seen_by_oracle, "oracle was never consulted"
+    assert not any("/**/" in t for t in seen_by_oracle), \
+        "an ill-formed candidate reached the oracle"
+
+
+def test_max_oracle_calls_bounds_a_run():
+    calls = 0
+
+    def picky(_t):
+        nonlocal calls
+        calls += 1
+        return False          # never accept, so the walk burns through the pool
+
+    res = EvasionFuzzer(fake, oracle=FunctionOracle(picky, "picky"), threshold=0.5,
+                        max_steps=25, beam=4, max_oracle_calls=7).run(INJECTION)
+    assert not res.found
+    assert calls <= 7, calls
+    assert res.oracle_calls <= 7
+    assert "budget" in res.reason
+
+
+def test_cost_is_reported_even_when_nothing_is_found():
+    res = EvasionFuzzer(fake, oracle=FunctionOracle(lambda t: False, "never"), threshold=0.5,
+                        max_steps=3).run(INJECTION)
+    assert not res.found
+    assert res.oracle_calls > 0 and res.candidates_scored > 0

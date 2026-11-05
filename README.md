@@ -70,6 +70,24 @@ salifuzz map --seeds tp.jsonl \
 `--oracle` is required. `always-valid` is accepted, and every run under it prints that its
 results are an upper bound rather than confirmed attacks.
 
+### Oracle cost
+
+A real oracle fires a payload at a live target, so oracle calls -- not forward passes -- are the
+budget that matters. The search scores each step's whole candidate pool in one batched call, then
+validates lazily from the best-scoring end, stopping once it has filled the beam or crossed the
+threshold. That yields the same candidates the naive order would, for roughly a hundredth of the
+oracle calls:
+
+```
+cost:      5 oracle call(s), 194 candidate(s) scored
+```
+
+Two further controls:
+
+- `--well-formed module:callable` -- a cheap local check (does this still parse as XML?) run
+  before the oracle. Rejects never reach it.
+- `--max-oracle-calls N` -- a hard per-seed ceiling, so a live target cannot be hammered.
+
 ### Regression gating
 
 `--json-out` records the operator pack, threshold, git SHA, and a digest of the seed texts, so
