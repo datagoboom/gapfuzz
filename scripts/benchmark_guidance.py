@@ -73,15 +73,24 @@ def pick_seeds(g, candidates, n):
     return [scored[int(i * step)] for i in range(n)]
 
 
-def build_pack(name):
-    return semantic_mutators() if name == "semantic" else default_mutators()
+def build_pack(name, only=None):
+    pack = semantic_mutators() if name == "semantic" else default_mutators()
+    if only:
+        wanted = [o.strip() for o in only.split(",") if o.strip()]
+        by_name = {m.name: m for m in pack}
+        missing = [w for w in wanted if w not in by_name]
+        if missing:
+            raise SystemExit(f"--operators {missing} not in the {name} pack: "
+                             f"{sorted(by_name)}")
+        pack = [by_name[w] for w in wanted]
+    return pack
 
 
 def run_arm(g, text, *, strategy, budget, max_steps, seed, method="occlusion", pack="surface",
-            oracle=None, max_oracle_calls=None):
+            oracle=None, max_oracle_calls=None, only=None):
     r = EvasionFuzzer(g, oracle=oracle or always_valid, threshold=0.5, max_steps=max_steps,
                       span_strategy=strategy, max_decide_calls=budget, seed=seed,
-                      attribution_method=method, mutators=build_pack(pack),
+                      attribution_method=method, mutators=build_pack(pack, only),
                       max_oracle_calls=max_oracle_calls).run(text)
     return {"found": bool(r.found), "drop": float(r.score_drop),
             "start": float(r.original_score), "final": float(r.final_score),
@@ -100,6 +109,11 @@ def main() -> int:
                     help="hard ceiling on guardrail queries per seed per arm")
     ap.add_argument("--max-steps", type=int, default=25)
     ap.add_argument("--repeats", type=int, default=2, help="repeats for the stochastic arm")
+    ap.add_argument("--operators", metavar="a,b,c",
+                    help="restrict the pack to these operators. The mutability arm is only "
+                         "testable when candidate counts vary across spans: synonym alone "
+                         "leaves 31%% of spans with no candidate, while adding the global "
+                         "clause operator floors every span and erases the variance.")
     ap.add_argument("--strategies", nargs="+",
                     default=["attribution", "random", "anti-attribution", "mutability"],
                     help="span-selection arms to compare")
@@ -155,7 +169,7 @@ def main() -> int:
                     arms[strategy].append(
                         run_arm(g, text, strategy=strategy, budget=args.budget,
                                 max_steps=args.max_steps, seed=rep, method=args.method,
-                                pack=args.pack, oracle=oracle,
+                                pack=args.pack, oracle=oracle, only=args.operators,
                                 max_oracle_calls=args.max_oracle_calls))
 
         out["models"][name] = {
