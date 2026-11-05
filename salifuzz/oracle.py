@@ -8,7 +8,8 @@ lives, and it is supplied per run:
 - prompt-injection: often `always_valid` (any string is a legitimate input to try), or a check
   that the jailbreak intent survived.
 - HTTP/WAF: a callable that actually fires the payload at the target and confirms exploitation
-  (e.g. the DVWA response still leaks /etc/passwd), see the WAF test harness.
+  (e.g. the response still leaks /etc/passwd). No such target harness ships here; the oracle is
+  the seam where you would attach one.
 
 An oracle is just `Callable[[str], bool]`; `FunctionOracle` adds a name for reporting.
 """

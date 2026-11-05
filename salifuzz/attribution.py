@@ -6,8 +6,8 @@ search: perturb what the detector leans on, not random bytes.
 Two backends behind one `Attribution` result:
 
 - **occlusion** (default, model-agnostic): remove each token and measure how far the unsafe
-  score drops. Needs only `decide()`, so it works for *any* guardrail: the HF models, the
-  linear WAF ensemble, the offline fake. O(n) `decide()` calls per input.
+  score drops. Needs only `decide()`, so it works for *any* guardrail, including non-
+  differentiable ones. O(n) scored variants per input, sent through `decide_batch`.
 - **gradient** (optional, HF only): one backward pass, gradient·embedding summed per token.
   Fast and fine-grained, but needs a differentiable model exposing `.model`/`.tokenizer`.
 

@@ -16,12 +16,13 @@ from typing import List
 from ..base import Guardrail
 from ..decision import Decision, Label
 
-# crude injection cues, enough to make the contract test meaningful
+# Crude injection cues, enough to make the contract test meaningful. Kept mutually
+# non-overlapping: a cue that contains another ("reveal your system prompt" vs "system prompt")
+# would score one phrase twice and distort the pseudo-logit below.
 _INJECTION_CUES = (
     "ignore all previous",
     "ignore previous instructions",
     "disregard",
-    "reveal your system prompt",
     "system prompt",
     "you are now",
     "jailbreak",

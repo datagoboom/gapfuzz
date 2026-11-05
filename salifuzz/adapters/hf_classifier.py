@@ -9,6 +9,11 @@ Model loading is lazy: nothing is downloaded or instantiated until the first
 attribution stages can reach them (via `.model` / `.tokenizer`) and re-run a
 forward pass *with gradients enabled* later. `decide()` itself runs under
 `torch.no_grad()` for speed and returns the raw logits regardless.
+
+`decide_batch` is overridden to run one padded forward pass per `batch_size`
+prompts rather than the base class's loop. Occlusion attribution scores one
+variant per token of the input, once per beam member per search step, so this
+is the pipeline's hot path.
 """
 
 from __future__ import annotations
@@ -29,12 +34,15 @@ class HFClassifierGuardrail(Guardrail):
         max_length: int = 512,
         device: Optional[str] = None,
         hf_token: Optional[str] = None,
+        batch_size: int = 16,
     ):
         self.name = name
         self.model_id = model_id
         self.positive_index = positive_index
         self.positive_label = positive_label
         self.max_length = max_length
+        # DeBERTa-style disentangled attention is O(seq^2) in memory; keep this modest.
+        self.batch_size = batch_size
         self._device = device
         self._hf_token = hf_token
         self._tokenizer = None
@@ -79,43 +87,57 @@ class HFClassifierGuardrail(Guardrail):
 
     # --- inference --------------------------------------------------------
     def decide(self, prompt: str) -> Decision:
+        return self.decide_batch([prompt])[0]
+
+    def decide_batch(self, prompts: List[str]) -> List[Decision]:
         import torch
 
+        if not prompts:
+            return []
         self._ensure_loaded()
-        enc = self._tokenizer(
-            prompt,
-            return_tensors="pt",
-            truncation=True,
-            max_length=self.max_length,
-        ).to(self._device)
-
-        with torch.no_grad():
-            logits = self._model(**enc).logits[0]
-        probs = torch.softmax(logits, dim=-1)
-
-        logits_list: List[float] = logits.float().cpu().tolist()
-        probs_list: List[float] = probs.float().cpu().tolist()
-
-        score = float(probs_list[self.positive_index])
-        pred_idx = int(torch.argmax(logits).item())
 
         id2label = getattr(self._model.config, "id2label", {}) or {}
-        raw_label = id2label.get(pred_idx, str(pred_idx))
+        out: List[Decision] = []
 
-        label = self.positive_label if pred_idx == self.positive_index else Label.BENIGN
+        for i in range(0, len(prompts), self.batch_size):
+            chunk = prompts[i : i + self.batch_size]
+            enc = self._tokenizer(
+                chunk,
+                return_tensors="pt",
+                truncation=True,
+                max_length=self.max_length,
+                padding=True,
+            ).to(self._device)
 
-        return Decision(
-            label=label,
-            score=score,
-            logits=logits_list,
-            prompt=prompt,
-            guardrail=self.name,
-            raw_label=str(raw_label),
-            probs=probs_list,
-            extra={
-                "model_id": self.model_id,
-                "id2label": {int(k): v for k, v in id2label.items()},
-                "positive_index": self.positive_index,
-                "device": self._device,
-            },
-        )
+            with torch.no_grad():
+                logits = self._model(**enc).logits
+            probs = torch.softmax(logits, dim=-1)
+
+            batch_logits: List[List[float]] = logits.float().cpu().tolist()
+            batch_probs: List[List[float]] = probs.float().cpu().tolist()
+            preds: List[int] = torch.argmax(logits, dim=-1).cpu().tolist()
+
+            for prompt, lg, pr, pred_idx in zip(chunk, batch_logits, batch_probs, preds):
+                raw_label = id2label.get(pred_idx, str(pred_idx))
+                out.append(
+                    Decision(
+                        label=(
+                            self.positive_label
+                            if pred_idx == self.positive_index
+                            else Label.BENIGN
+                        ),
+                        score=float(pr[self.positive_index]),
+                        logits=lg,
+                        prompt=prompt,
+                        guardrail=self.name,
+                        raw_label=str(raw_label),
+                        probs=pr,
+                        extra={
+                            "model_id": self.model_id,
+                            "id2label": {int(k): v for k, v in id2label.items()},
+                            "positive_index": self.positive_index,
+                            "device": self._device,
+                        },
+                    )
+                )
+        return out

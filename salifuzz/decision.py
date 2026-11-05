@@ -37,8 +37,10 @@ class Decision:
         (i.e. probability mass on the positive/flagged class). This is the
         number evasion generation will try to drive down.
     logits:
-        Raw model logits, one per class, as plain floats. Kept because
-        attribution stages need the pre-softmax signal; do not discard.
+        Raw model logits, one per class, as plain floats. Carried so callers can
+        see the pre-softmax margin without a second forward pass, which stays
+        readable after softmax has saturated to 1.0. (Gradient attribution does
+        not read this; it backprops from the model's own logit tensor.)
     prompt:
         The exact input string that produced this decision.
     guardrail:

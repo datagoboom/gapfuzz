@@ -27,7 +27,7 @@ from typing import Dict, List, Optional
 
 from .attribution import attribute
 from .base import Guardrail
-from .mutators import DEFAULT_MUTATORS, Mutator
+from .mutators import Mutator, default_mutators
 from .oracle import ValidityOracle
 
 
@@ -59,7 +59,7 @@ class EvasionFuzzer:
                  max_len: int = 4000):
         self.g = guardrail
         self.threshold = threshold
-        self.mutators = mutators if mutators is not None else DEFAULT_MUTATORS
+        self.mutators = mutators if mutators is not None else default_mutators()
         self.oracle = oracle
         self.method = attribution_method
         self.top_spans = top_spans
@@ -67,18 +67,6 @@ class EvasionFuzzer:
         self.max_steps = max_steps
         self.patience = patience
         self.max_len = max_len
-
-    def _candidates(self, text: str) -> List[str]:
-        attr = attribute(text, self.g, method=self.method)
-        spans = [(s.start, s.end) for s in attr.top_spans(self.top_spans)]
-        out: List[str] = []
-        for m in self.mutators:
-            targets = spans or [(0, len(text))]
-            for sp in targets:
-                for cand in m.mutate(text, sp):
-                    if cand and cand != text and len(cand) <= self.max_len:
-                        out.append(cand)
-        return out
 
     def run(self, attack: str) -> EvasionResult:
         base_score = self.g.decide(attack).score

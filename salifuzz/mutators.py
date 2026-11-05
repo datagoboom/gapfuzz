@@ -7,7 +7,11 @@ This keeps the operator library reusable across domains (prompt injection, HTTP 
 the oracle is what makes a run domain-specific.
 
 Each `mutate(text, span)` returns a list of full candidate strings. Global mutators (e.g.
-dilution) ignore the span. All randomness is seeded for reproducibility.
+dilution) ignore the span.
+
+Build an operator set with `default_mutators()`, which returns fresh instances. Some operators
+carry RNG state, so sharing one set between runs would make a run's output depend on how many
+runs preceded it in the process.
 """
 
 from __future__ import annotations
@@ -55,7 +59,12 @@ class CaseFlip(_Base):
 
 
 class InsertComment(_Base):
-    """Insert inline comments / zero-width-ish breaks inside the span (`UN/**/ION`)."""
+    """Split the span from the inside with an inert separator (`UN/**/ION`).
+
+    Aimed at anything matching on surface forms: the `/**/` variant is SQL comment syntax for
+    WAF targets, the tab variant is the domain-neutral one. Against a prompt-injection
+    classifier both work by breaking the cue phrase into subwords it was not trained on.
+    """
     name = "comment"
     def mutate(self, text, span):
         pre, mid, post = self._seg(text, span)
@@ -100,7 +109,7 @@ class UrlEncode(_Base):
 class Delete(_Base):
     """Drop the span entirely.
 
-    Deliberately **not** in `DEFAULT_MUTATORS`. Deleting the span attribution ranked highest is
+    Deliberately **not** in `default_mutators()`. Deleting the span attribution ranked highest is
     both the most reliable way to drop the score and the most reliable way to destroy the attack,
     so under a permissive oracle it manufactures evasions that are really just gutted prompts. It
     stays useful as an attribution diagnostic ("does the detector actually need this span?"),
@@ -127,6 +136,8 @@ class Dilute(_Base):
         return out
 
 
-DEFAULT_MUTATORS: List[Mutator] = [
-    CaseFlip(), InsertComment(), Whitespace(), Homoglyph(), UrlEncode(), Dilute(),
-]
+def default_mutators(seed: int = 0) -> List[Mutator]:
+    """A fresh operator set. Call per run: `Dilute` owns an RNG, and a shared instance would
+    carry its state across runs and quietly break reproducibility. `Delete` is excluded; see
+    its docstring."""
+    return [CaseFlip(), InsertComment(), Whitespace(), Homoglyph(), UrlEncode(), Dilute(seed)]

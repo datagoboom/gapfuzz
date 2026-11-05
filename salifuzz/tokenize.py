@@ -3,8 +3,8 @@
 Attribution and evasion both need to point at *parts* of an input and reconstruct the whole
 after editing one part. We split into word / whitespace / punctuation runs, each carrying its
 `(start, end)` offsets, so any span can be replaced in place and the string rebuilt exactly.
-Deliberately not model-specific (no subword tokenizer): the same spans work for an HF model, a
-linear WAF, or the offline fake guardrail.
+Deliberately not model-specific (no subword tokenizer): the same spans work for an HF model or
+any other guardrail behind `decide()`.
 """
 
 from __future__ import annotations

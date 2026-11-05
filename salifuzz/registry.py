@@ -20,12 +20,21 @@ _REGISTRY: Dict[str, Callable[[], Guardrail]] = {}
 # cache of instantiated guardrails (keeps model weights loaded once)
 _INSTANCES: Dict[str, Guardrail] = {}
 
-DEFAULT_GUARDRAIL = "prompt-guard-2"
+# The non-gated model, so a bare decide() works without a Meta license. prompt-guard-2 is the
+# project's research target, but it is gated, and defaulting to it makes the convenience API
+# fail for anyone who has not accepted the license.
+DEFAULT_GUARDRAIL = "protectai-deberta"
 
 
 def register(name: str, factory: Callable[[], Guardrail]) -> None:
-    """Register a guardrail factory under `name`. Idempotent-ish: overwrites."""
+    """Register a guardrail factory under `name`, replacing any existing entry.
+
+    Also drops the cached instance for that name: without this, re-registering a guardrail
+    already constructed would keep handing out the old object and the new factory would
+    silently never run.
+    """
     _REGISTRY[name] = factory
+    _INSTANCES.pop(name, None)
 
 
 def list_guardrails() -> List[str]:

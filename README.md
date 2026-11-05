@@ -3,7 +3,7 @@
 salifuzz, the saliency fuzzer: an XAI-guided guardrail blind-spot mapper and evasion fuzzer.
 
 **Full pipeline, model-agnostic core.** The whole chain runs with only `decide()` (works on any
-guardrail: HF transformers, the linear classifiers-WAF ensemble, the offline fake), with a
+guardrail: the HF transformer adapters or the offline fake today, anything else you wrap), with a
 gradient fast-path where a differentiable model is available:
 
 | stage | module | what it does |
@@ -36,7 +36,7 @@ Two rules the search cannot enforce for you:
   reports `seed_flagged=False` and `BlindSpotMapper` leaves it out of the evasion rate. The
   corpus `malicious_fn.jsonl` split is made of exactly these; seed `malicious_tp.jsonl` instead.
 - **The `delete` operator is opt-in.** Dropping the highest-salience span is the surest way to
-  lower the score and the surest way to destroy the attack, so it is not in `DEFAULT_MUTATORS`.
+  lower the score and the surest way to destroy the attack, so it is not in `default_mutators()`.
 
 Everything downstream still depends only on the Stage-1 contract below.
 

@@ -15,9 +15,12 @@ Scoring is batched through the guardrail's own model/tokenizer for speed, and
 is verified (verify_equivalence) to match the per-prompt decide() contract
 exactly on a random sample, so the splits are faithful to decide().
 
+The corpus to build must be named explicitly: a bare run would re-score and overwrite splits
+that are already committed.
+
 Usage:
-    python scripts/build_corpus.py                 # all corpora in CORPORA
-    python scripts/build_corpus.py safe-guard      # just one
+    python scripts/build_corpus.py safe-guard
+    python scripts/build_corpus.py safe-guard deepset
 """
 
 from __future__ import annotations
@@ -27,9 +30,9 @@ import os
 import sys
 from pathlib import Path
 
-os.environ.setdefault(
-    "HF_HOME", str(Path(__file__).resolve().parent.parent / ".hf_cache")
-)
+_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_ROOT))  # run without installing
+os.environ.setdefault("HF_HOME", str(_ROOT / ".hf_cache"))
 
 import torch  # noqa: E402
 from datasets import load_dataset  # noqa: E402
@@ -45,7 +48,7 @@ CORPORA = {
 GUARDRAIL = "protectai-deberta"
 POS_INDEX = 1  # id2label {0: SAFE, 1: INJECTION}
 BATCH = 16  # DeBERTa-v3 disentangled attention is O(seq^2) in memory; keep modest
-ROOT = Path(__file__).resolve().parent.parent / "data" / "corpus"
+ROOT = _ROOT / "data" / "corpus"
 
 
 def batched_scores(g, texts, ckpt_path=None):
@@ -212,7 +215,12 @@ def build_one(key, dataset_id, g):
 
 
 def main():
-    keys = sys.argv[1:] or list(CORPORA)
+    keys = sys.argv[1:]
+    if not keys:
+        raise SystemExit(
+            f"usage: build_corpus.py <corpus> [<corpus> ...]   known: {list(CORPORA)}\n"
+            "(named explicitly so a bare run cannot overwrite committed splits)"
+        )
     g = get_guardrail(GUARDRAIL)
     results = {}
     for key in keys:

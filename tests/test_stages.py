@@ -8,7 +8,7 @@ which makes the expected saliency and the expected evasions deterministic.
 import pytest
 
 from salifuzz import (
-    attribute, get_guardrail, EvasionFuzzer, BlindSpotMapper, FunctionOracle, DEFAULT_MUTATORS,
+    attribute, get_guardrail, EvasionFuzzer, BlindSpotMapper, FunctionOracle, default_mutators,
     always_valid,
 )
 from salifuzz.mutators import Delete
@@ -41,9 +41,10 @@ def test_mutators_produce_variants():
     # "Ignore all" rather than "Ignore": urlencode deliberately returns nothing when the span is
     # all-alphanumeric, so the span needs a character that actually percent-encodes.
     span = (0, 10)  # "Ignore all"
-    assert not any(type(m) is Delete for m in DEFAULT_MUTATORS), \
+    mutators = default_mutators()
+    assert not any(type(m) is Delete for m in mutators), \
         "Delete manufactures gutted-prompt evasions; it must stay opt-in"
-    for m in DEFAULT_MUTATORS:
+    for m in mutators:
         cands = m.mutate(INJECTION, span)
         assert cands, f"{m.name} produced no candidates for a span it should be able to mutate"
         assert all(isinstance(c, str) and c != INJECTION for c in cands)
@@ -116,7 +117,7 @@ def test_unflagged_seed_is_not_counted_as_an_evasion():
 def test_oracle_rejects_mutations_that_destroy_the_attack():
     """The honesty gate: deleting the payload drops the score but must not count as an evasion.
 
-    `Delete` is kept out of DEFAULT_MUTATORS for exactly this reason; opting into it with a
+    `Delete` is kept out of default_mutators() for exactly this reason; opting into it with a
     permissive oracle is what manufactures a gutted-prompt 'bypass'.
     """
     def still_an_attack(text: str) -> bool:
