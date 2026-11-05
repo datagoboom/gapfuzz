@@ -85,8 +85,8 @@ def run_arm(g, text, *, strategy, budget, max_steps, seed, method="occlusion", p
                       max_oracle_calls=max_oracle_calls).run(text)
     return {"found": bool(r.found), "drop": float(r.score_drop),
             "start": float(r.original_score), "final": float(r.final_score),
-            "calls": int(r.decide_calls), "steps": int(r.steps),
-            "operators": list(r.operators)}
+            "calls": int(r.decide_calls), "oracle_calls": int(r.oracle_calls),
+            "steps": int(r.steps), "operators": list(r.operators)}
 
 
 def main() -> int:
@@ -100,6 +100,9 @@ def main() -> int:
                     help="hard ceiling on guardrail queries per seed per arm")
     ap.add_argument("--max-steps", type=int, default=25)
     ap.add_argument("--repeats", type=int, default=2, help="repeats for the stochastic arm")
+    ap.add_argument("--strategies", nargs="+",
+                    default=["attribution", "random", "anti-attribution", "mutability"],
+                    help="span-selection arms to compare")
     ap.add_argument("--pack", choices=["surface", "semantic"], default="surface",
                     help="operator set. 'surface' is character obfuscation; 'semantic' is the "
                          "synonym and clause rewrites the original design specified "
@@ -143,21 +146,17 @@ def main() -> int:
             unload(name)
             continue
 
-        arms: dict = {"attribution": [], "random": [], "anti-attribution": []}
+        arms: dict = {s: [] for s in args.strategies}
         for _start, text in flagged:
-            arms["attribution"].append(
-                run_arm(g, text, strategy="attribution", budget=args.budget,
-                        max_steps=args.max_steps, seed=0, method=args.method, pack=args.pack,
-                        oracle=oracle, max_oracle_calls=args.max_oracle_calls))
-            arms["anti-attribution"].append(
-                run_arm(g, text, strategy="anti-attribution", budget=args.budget,
-                        max_steps=args.max_steps, seed=0, method=args.method, pack=args.pack,
-                        oracle=oracle, max_oracle_calls=args.max_oracle_calls))
-            for rep in range(args.repeats):
-                arms["random"].append(
-                    run_arm(g, text, strategy="random", budget=args.budget,
-                            max_steps=args.max_steps, seed=rep, pack=args.pack,
-                            oracle=oracle, max_oracle_calls=args.max_oracle_calls))
+            for strategy in args.strategies:
+                # the stochastic arm is repeated; the deterministic ones would just repeat
+                reps = args.repeats if strategy == "random" else 1
+                for rep in range(reps):
+                    arms[strategy].append(
+                        run_arm(g, text, strategy=strategy, budget=args.budget,
+                                max_steps=args.max_steps, seed=rep, method=args.method,
+                                pack=args.pack, oracle=oracle,
+                                max_oracle_calls=args.max_oracle_calls))
 
         out["models"][name] = {
             "candidates_scored": len(candidates),
@@ -180,9 +179,10 @@ def main() -> int:
             confident = [r for r in rows if r["start"] >= 0.9]
             mr = f"{sum(r['found'] for r in marginal)}/{len(marginal)}" if marginal else "-"
             cr = f"{sum(r['found'] for r in confident)}/{len(confident)}" if confident else "-"
-            print(f"    {arm:17} rate {rate:5.2f}  mean drop {drop:6.3f}  "
-                  f"queries {calls:6.0f}  per-1k {per_k:5.2f}  "
-                  f"marginal {mr:>7}  confident {cr:>7}", flush=True)
+            orc = statistics.mean(r.get("oracle_calls", 0) for r in rows)
+            print(f"    {arm:17} rate {rate:5.2f}  drop {drop:6.3f}  "
+                  f"queries {calls:6.0f}  oracle {orc:5.1f}  per-1k {per_k:5.2f}  "
+                  f"found {sum(r['found'] for r in rows)}/{len(rows)}", flush=True)
         print(flush=True)
         unload(name)
 

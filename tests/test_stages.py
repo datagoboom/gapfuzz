@@ -420,3 +420,54 @@ def test_wordnet_provider_reports_its_missing_dependency_clearly(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", no_nltk)
     with pytest.raises(ImportError, match="nltk.downloader wordnet"):
         wordnet_synonyms()
+
+
+def test_mutability_prefers_a_mutable_span_over_a_more_salient_dead_end():
+    """The discriminating case for the mutability arm.
+
+    Plain attribution maximises influence alone, so it will target the span that moves the
+    score most even when no operator can rewrite it -- and that step then produces nothing.
+    Here the most salient word has no synonym and a weaker one does.
+    """
+    from salifuzz.evasion import EvasionFuzzer
+    from salifuzz.mutators import SynonymSwap, lexicon_synonyms
+
+    class Rigged(type(fake)):
+        """Score dominated by 'zzz', with 'alpha' a weak secondary cue."""
+        name = "rigged"
+
+        def decide(self, prompt):
+            d = super().decide(prompt)
+            p = prompt.lower()
+            d.score = 0.9 * ("zzz" in p) + 0.1 * ("alpha" in p)
+            return d
+
+    text = "alpha zzz beta"
+    swap = SynonymSwap(lexicon_synonyms({"alpha": ["first"]}))   # nothing for zzz or beta
+    kw = dict(oracle=always_valid, threshold=0.5, mutators=[swap])
+
+    attr_spans = EvasionFuzzer(Rigged(), span_strategy="attribution",
+                               top_spans=1, **kw)._select_spans(text)
+    mut_spans = EvasionFuzzer(Rigged(), span_strategy="mutability",
+                              top_spans=1, **kw)._select_spans(text)
+
+    assert [text[a:b] for a, b in attr_spans] == ["zzz"], "attribution should chase influence"
+    assert [text[a:b] for a, b in mut_spans] == ["alpha"], "mutability should pick what it can rewrite"
+
+
+def test_mutability_falls_back_when_nothing_is_mutable():
+    from salifuzz.evasion import EvasionFuzzer
+    from salifuzz.mutators import SynonymSwap, lexicon_synonyms
+
+    swap = SynonymSwap(lexicon_synonyms({}))     # no span has any candidate
+    spans = EvasionFuzzer(fake, oracle=always_valid, span_strategy="mutability",
+                          mutators=[swap])._select_spans("alpha beta")
+    assert spans == [(0, len("alpha beta"))], "should fall back to the whole input"
+
+
+def test_mutability_costs_no_extra_guardrail_queries():
+    """Counting candidates is local work, so the arm is free under a matched query budget."""
+    kw = dict(oracle=always_valid, threshold=0.5, max_steps=2, patience=99)
+    a = EvasionFuzzer(fake, span_strategy="attribution", **kw).run(INJECTION)
+    m = EvasionFuzzer(fake, span_strategy="mutability", **kw).run(INJECTION)
+    assert m.decide_calls <= a.decide_calls * 1.05, (m.decide_calls, a.decide_calls)

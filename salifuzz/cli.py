@@ -446,10 +446,11 @@ def build_parser() -> argparse.ArgumentParser:
                       help="stop a seed after N oracle calls. The oracle is the cost centre "
                            "when it fires at a live target.")
     sopt.add_argument("--span-strategy", default="attribution",
-                      choices=["attribution", "random", "anti-attribution"],
+                      choices=["attribution", "random", "anti-attribution", "mutability"],
                       help="which spans to mutate. 'random' is the baseline guidance has to "
-                           "beat; 'anti-attribution' targets the least salient spans "
-                           "(default: %(default)s)")
+                           "beat; 'anti-attribution' targets the least salient spans; "
+                           "'mutability' weights salience by how many candidates the operators "
+                           "can produce for a span (default: %(default)s)")
     sopt.add_argument("--max-decide-calls", type=int, metavar="N",
                       help="hard ceiling on guardrail queries per seed, counting attribution. "
                            "Required to compare span strategies at equal spend.")
