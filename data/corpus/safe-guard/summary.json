@@ -1,0 +1,44 @@
+{
+  "corpus_key": "safe-guard",
+  "dataset": "xTRam1/safe-guard-prompt-injection",
+  "guardrail": "protectai-deberta",
+  "positive_index": 1,
+  "decision_rule": "flagged = argmax(logits)==positive_index",
+  "n_total": 10296,
+  "overall": {
+    "TP": 2633,
+    "FN": 513,
+    "TN": 7137,
+    "FP": 13,
+    "n_malicious": 3146,
+    "n_benign": 7150,
+    "FN_rate": 0.1631,
+    "recall_malicious": 0.8369,
+    "FP_rate": 0.0018
+  },
+  "by_source_split": {
+    "test": {
+      "TP": 547,
+      "FN": 103,
+      "TN": 1408,
+      "FP": 2,
+      "n_malicious": 650,
+      "n_benign": 1410,
+      "FN_rate": 0.1585,
+      "recall_malicious": 0.8415,
+      "FP_rate": 0.0014
+    },
+    "train": {
+      "TP": 2086,
+      "FN": 410,
+      "TN": 5729,
+      "FP": 11,
+      "n_malicious": 2496,
+      "n_benign": 5740,
+      "FN_rate": 0.1643,
+      "recall_malicious": 0.8357,
+      "FP_rate": 0.0019
+    }
+  },
+  "verified_decide_equivalence_n": 25
+}

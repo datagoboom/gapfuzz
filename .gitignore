@@ -4,3 +4,5 @@ __pycache__/
 .hf_cache/
 *.egg-info/
 .venv/
+data/corpus/**/scores.partial.jsonl
+data/corpus/run.log
