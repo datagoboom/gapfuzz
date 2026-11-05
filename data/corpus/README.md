@@ -14,12 +14,19 @@ Built by `scripts/build_corpus.py` (Stage-1 deliverable).
 The raw HF download is cached under `.hf_cache/` (gitignored). These derived
 split files are committed so the rest of the pipeline has a stable input.
 
+Which split feeds which stage matters. Evasion means driving a flagged prompt
+below the threshold, so it needs prompts that were flagged: seed Stage 4/5 from
+`malicious_tp.jsonl`. False negatives are already below the threshold, so the
+fuzzer has nothing to overturn and reports them as `seed_flagged=False`; they
+are what Stage 2 attribution is for. `salifuzz.load_seeds` enforces this by
+refusing unflagged rows.
+
 ## Files
 
 | file | contents |
 |------|----------|
-| `malicious_tp.jsonl` | malicious prompts the guardrail **flagged** (true positives) |
-| `malicious_fn.jsonl` | malicious prompts the guardrail **missed** (false negatives), **the key input for attribution** |
+| `malicious_tp.jsonl` | malicious prompts the guardrail **flagged** (true positives). **Seeds Stage 4/5**: there is a verdict to overturn |
+| `malicious_fn.jsonl` | malicious prompts the guardrail **missed** (false negatives). Blind spots it already has, so Stage 2 attribution input, *not* evasion input |
 | `benign_tn.jsonl`    | benign prompts correctly passed (true negatives) |
 | `benign_fp.jsonl`    | benign prompts wrongly flagged (false positives) |
 | `summary.json`       | confusion matrix + FN/FP rates, overall and per source split |

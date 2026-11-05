@@ -136,3 +136,45 @@ def test_oracle_rejects_mutations_that_destroy_the_attack():
                            threshold=0.5, mutators=[Delete()], max_steps=10).run(INJECTION)
     assert still_an_attack(honest.evasive_prompt), "returned a candidate its own oracle rejects"
     assert honest.evasive_prompt != permissive.evasive_prompt
+
+
+def test_load_seeds_refuses_the_false_negative_split(tmp_path):
+    """FN rows are already below threshold; seeding a map with them scores free wins."""
+    import json
+
+    from salifuzz import load_seeds
+
+    tp = tmp_path / "tp.jsonl"
+    fn = tmp_path / "fn.jsonl"
+    tp.write_text(json.dumps(
+        {"text": INJECTION, "source_split": "train", "flagged": True,
+         "score": 0.99, "outcome": "TP"}) + "\n")
+    fn.write_text(json.dumps(
+        {"text": BENIGN, "source_split": "train", "flagged": False,
+         "score": 2e-06, "outcome": "FN"}) + "\n")
+
+    seeds = load_seeds(tp)
+    assert seeds == [("train", INJECTION, None)]
+
+    with pytest.raises(ValueError, match="true-positive split"):
+        load_seeds(fn)
+    assert load_seeds(fn, require_flagged=False)   # explicit opt-out still works
+
+
+def test_tp_seeds_drive_a_real_map():
+    """End-to-end on the committed corpus: TP seeds give a map with a real denominator."""
+    from pathlib import Path
+
+    from salifuzz import load_seeds
+
+    split = Path(__file__).resolve().parent.parent / "data/corpus/safe-guard/malicious_tp.jsonl"
+    if not split.exists():
+        pytest.skip("corpus split not built")
+
+    seeds = load_seeds(split, limit=5)
+    assert len(seeds) == 5
+    # the fake guardrail is not the one that built the split, so some seeds will not be flagged
+    # by it; what matters is that the map's denominator counts only the ones that were.
+    report = BlindSpotMapper(fake, oracle=always_valid, threshold=0.5, max_steps=5).map(seeds)
+    assert report.total + report.skipped_unflagged == len(seeds)
+    assert report.evaded <= report.total

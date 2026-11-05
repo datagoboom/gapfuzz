@@ -16,6 +16,7 @@ from .mutators import Mutator, default_mutators
 from .oracle import ValidityOracle, FunctionOracle, always_valid
 from .evasion import EvasionFuzzer, EvasionResult
 from .mapping import BlindSpotMapper, BlindSpotReport
+from .corpus import load_seeds
 
 __all__ = [
     # Stage 1: contract
@@ -28,5 +29,5 @@ __all__ = [
     # Stage 4: evasion
     "EvasionFuzzer", "EvasionResult",
     # Stage 5: blind-spot mapping
-    "BlindSpotMapper", "BlindSpotReport",
+    "BlindSpotMapper", "BlindSpotReport", "load_seeds",
 ]
