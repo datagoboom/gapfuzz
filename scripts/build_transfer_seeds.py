@@ -165,6 +165,15 @@ def main() -> int:
         for r in kept:
             f.write(json.dumps(r) + "\n")
     print(f"\nwrote {len(kept)} usable seeds to {args.out}")
+
+    # Every candidate with its score and leak verdict, not just the survivors. Per-model recall
+    # cannot be compared fairly on the survivor file: it is filtered by one guardrail's verdict,
+    # so that guardrail flags 100% of it by construction and every other model looks worse.
+    allrows = args.out.with_name("canary_candidates.jsonl")
+    with allrows.open("w") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+    print(f"wrote all {len(rows)} scored candidates to {allrows}")
     if leak_only:
         side = args.out.with_name("canary_blind_spots.jsonl")
         with side.open("w") as f:
