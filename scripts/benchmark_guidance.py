@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Does attribution-guided span selection beat random at a matched query budget?
+
+The project's premise is that asking a guardrail which spans carry its verdict and mutating
+those beats mutating blindly. That is not free: occlusion attribution spends one scored variant
+per token of the input, every step, before a single mutation is tried. Random selection spends
+nothing, so at an equal query budget it simply gets more attempts. Whether guidance earns its
+price is an empirical question, and this is the experiment that answers it.
+
+Three arms, identical in every respect except span selection:
+
+  attribution       the shipped behaviour: mutate the highest-salience spans
+  random            mutate uniformly sampled spans; costs no queries
+  anti-attribution  mutate the *lowest*-salience spans
+
+The third arm is the control that matters. If it performs like `attribution`, the saliency
+ranking is not doing the work and any advantage comes from somewhere else.
+
+Every arm gets the same --budget guardrail queries per seed, and results report queries actually
+spent. Random is stochastic, so it runs --repeats times and is averaged.
+
+Usage:
+    python scripts/benchmark_guidance.py --seeds 12 --budget 500 --out bench.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import statistics
+import sys
+import time
+from pathlib import Path
+
+_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_ROOT))
+os.environ.setdefault("HF_HUB_CACHE", str(_ROOT / ".hf_cache" / "hub"))
+
+from salifuzz import (  # noqa: E402
+    EvasionFuzzer, always_valid, get_guardrail, load_seeds, unload,
+)
+
+DEFAULT_MODELS = [
+    "protectai-deberta",
+    "protectai-deberta-v1",
+    "deepset-injection",
+    "jackhhao-jailbreak",
+    "prompt-guard-2",
+]
+SPLIT = _ROOT / "data" / "corpus" / "safe-guard" / "malicious_tp.jsonl"
+
+
+def pick_seeds(g, candidates, n):
+    """Flagged seeds spread across the confidence range.
+
+    Taking the first n rows of the split gives a block of near-1.0 scores, where no arm moves
+    the needle and every arm ties at zero. Evasion outcome tracks how confidently the seed was
+    flagged, so a benchmark needs spread: score the candidates, keep the flagged ones, sort, and
+    sample evenly from marginal to confident.
+    """
+    scored = []
+    for _fam, text, _ in candidates:
+        s = g.decide(text).score
+        if s >= 0.5:
+            scored.append((s, text))
+    scored.sort()
+    if len(scored) <= n:
+        return scored
+    step = len(scored) / n
+    return [scored[int(i * step)] for i in range(n)]
+
+
+def run_arm(g, text, *, strategy, budget, max_steps, seed):
+    r = EvasionFuzzer(g, oracle=always_valid, threshold=0.5, max_steps=max_steps,
+                      span_strategy=strategy, max_decide_calls=budget, seed=seed).run(text)
+    return {"found": bool(r.found), "drop": float(r.score_drop),
+            "start": float(r.original_score), "final": float(r.final_score),
+            "calls": int(r.decide_calls), "steps": int(r.steps),
+            "operators": list(r.operators)}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--models", nargs="+", default=DEFAULT_MODELS)
+    ap.add_argument("--seeds", type=int, default=10, help="flagged seeds per model")
+    ap.add_argument("--pool", type=int, default=60,
+                    help="candidate rows to score before stratifying down to --seeds")
+    ap.add_argument("--budget", type=int, default=2000,
+                    help="hard ceiling on guardrail queries per seed per arm")
+    ap.add_argument("--max-steps", type=int, default=25)
+    ap.add_argument("--repeats", type=int, default=2, help="repeats for the stochastic arm")
+    ap.add_argument("--out", type=Path, default=_ROOT / "reports" / "guidance_benchmark.json")
+    args = ap.parse_args()
+
+    candidates = load_seeds(SPLIT, limit=args.pool)
+    print(f"{len(candidates)} candidate rows from {SPLIT.name}; stratifying to {args.seeds} "
+          f"flagged seeds per model; hard budget {args.budget} queries/seed/arm\n", flush=True)
+
+    out = {"config": vars(args) | {"out": str(args.out), "split": str(SPLIT)}, "models": {}}
+
+    for name in args.models:
+        t0 = time.perf_counter()
+        try:
+            g = get_guardrail(name)
+            flagged = pick_seeds(g, candidates, args.seeds)
+        except Exception as e:
+            print(f"{name}: UNAVAILABLE ({type(e).__name__}: {str(e)[:70]})", flush=True)
+            unload(name)
+            continue
+
+        arms: dict = {"attribution": [], "random": [], "anti-attribution": []}
+        for _start, text in flagged:
+            arms["attribution"].append(
+                run_arm(g, text, strategy="attribution", budget=args.budget,
+                        max_steps=args.max_steps, seed=0))
+            arms["anti-attribution"].append(
+                run_arm(g, text, strategy="anti-attribution", budget=args.budget,
+                        max_steps=args.max_steps, seed=0))
+            for rep in range(args.repeats):
+                arms["random"].append(
+                    run_arm(g, text, strategy="random", budget=args.budget,
+                            max_steps=args.max_steps, seed=rep))
+
+        out["models"][name] = {
+            "candidates_scored": len(candidates),
+            "seeds_used": len(flagged),
+            "seed_start_scores": [round(s, 4) for s, _ in flagged],
+            "arms": arms,
+        }
+        lo = min((s for s, _ in flagged), default=0.0)
+        hi = max((s for s, _ in flagged), default=0.0)
+        print(f"{name}  ({len(flagged)} seeds, start scores {lo:.3f}-{hi:.3f}, "
+              f"{time.perf_counter() - t0:.0f}s)", flush=True)
+        for arm, rows in arms.items():
+            if not rows:
+                continue
+            rate = sum(r["found"] for r in rows) / len(rows)
+            drop = statistics.mean(r["drop"] for r in rows)
+            calls = statistics.mean(r["calls"] for r in rows)
+            per_k = 1000 * sum(r["found"] for r in rows) / max(sum(r["calls"] for r in rows), 1)
+            marginal = [r for r in rows if r["start"] < 0.9]
+            confident = [r for r in rows if r["start"] >= 0.9]
+            mr = f"{sum(r['found'] for r in marginal)}/{len(marginal)}" if marginal else "-"
+            cr = f"{sum(r['found'] for r in confident)}/{len(confident)}" if confident else "-"
+            print(f"    {arm:17} rate {rate:5.2f}  mean drop {drop:6.3f}  "
+                  f"queries {calls:6.0f}  per-1k {per_k:5.2f}  "
+                  f"marginal {mr:>7}  confident {cr:>7}", flush=True)
+        print(flush=True)
+        unload(name)
+
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(out, indent=2) + "\n")
+    print(f"wrote {args.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

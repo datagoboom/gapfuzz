@@ -22,13 +22,66 @@ Two things the caller must get right, because the search cannot check them itsel
 
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
 from .attribution import attribute
 from .base import Guardrail
+from .decision import Decision
+from .tokenize import tokenize
 from .mutators import Mutator, default_mutators
 from .oracle import ValidityOracle
+
+
+_SPAN_STRATEGIES = {"attribution", "random", "anti-attribution"}
+
+
+class _BudgetExceeded(Exception):
+    """Raised inside the search when the guardrail query budget is spent."""
+
+
+class _CountingGuardrail(Guardrail):
+    """Counts every guardrail query and enforces a hard ceiling.
+
+    Attribution's cost is invisible otherwise: occlusion issues one scored variant per token
+    before a single mutation is tried, while random span selection issues none. Counting at the
+    `decide` boundary is the only place that captures both.
+
+    The ceiling is enforced per call rather than per step. An earlier version checked only at
+    step boundaries, which let a single occlusion pass overshoot a 200-query budget to 900 --
+    and the overshoot favoured the guided strategy, which is exactly the comparison the budget
+    exists to keep fair. A batch that would exceed the ceiling is truncated; if nothing remains,
+    the search is unwound and reports the best candidate found so far.
+    """
+
+    def __init__(self, inner: Guardrail, limit: Optional[int] = None):
+        self.inner = inner
+        self.name = getattr(inner, "name", "counted")
+        self.limit = limit
+        self.calls = 0
+
+    @property
+    def remaining(self) -> Optional[int]:
+        return None if self.limit is None else max(0, self.limit - self.calls)
+
+    @property
+    def exhausted(self) -> bool:
+        return self.limit is not None and self.calls >= self.limit
+
+    def decide(self, prompt: str) -> Decision:
+        if self.exhausted:
+            raise _BudgetExceeded
+        self.calls += 1
+        return self.inner.decide(prompt)
+
+    def decide_batch(self, prompts):
+        if self.exhausted:
+            raise _BudgetExceeded
+        if self.limit is not None and len(prompts) > self.remaining:
+            prompts = prompts[: self.remaining]
+        self.calls += len(prompts)
+        return self.inner.decide_batch(prompts)
 
 
 @dataclass
@@ -46,6 +99,7 @@ class EvasionResult:
     seed_flagged: bool = True   # False => guardrail never flagged the seed; not an evasion
     oracle_calls: int = 0       # the expensive budget: a real oracle hits a live target
     candidates_scored: int = 0
+    decide_calls: int = 0       # every guardrail query, attribution included
 
     @property
     def score_drop(self) -> float:
@@ -60,7 +114,10 @@ class EvasionFuzzer:
                  top_spans: int = 3, beam: int = 4, max_steps: int = 25, patience: int = 4,
                  max_len: int = 4000,
                  well_formed: Optional[Callable[[str], bool]] = None,
-                 max_oracle_calls: Optional[int] = None):
+                 max_oracle_calls: Optional[int] = None,
+                 span_strategy: str = "attribution",
+                 max_decide_calls: Optional[int] = None,
+                 seed: int = 0):
         self.g = guardrail
         self.threshold = threshold
         self.mutators = mutators if mutators is not None else default_mutators()
@@ -73,6 +130,35 @@ class EvasionFuzzer:
         self.max_len = max_len
         self.well_formed = well_formed
         self.max_oracle_calls = max_oracle_calls
+        if span_strategy not in _SPAN_STRATEGIES:
+            raise ValueError(f"span_strategy must be one of {sorted(_SPAN_STRATEGIES)}, "
+                             f"got {span_strategy!r}")
+        self.span_strategy = span_strategy
+        self.max_decide_calls = max_decide_calls
+        self.rng = random.Random(seed)
+
+    def _select_spans(self, text: str) -> List[Tuple[int, int]]:
+        """Which spans to mutate. The project's central claim lives here.
+
+        `attribution` asks the guardrail which spans carry its verdict, which costs one
+        scored variant per token under occlusion. `random` picks spans blindly and costs
+        nothing, so at a matched query budget it buys strictly more mutation attempts -- it is
+        the baseline the guided strategy has to beat to justify its own price.
+        `anti-attribution` targets the *least* salient spans: if it performs like
+        `attribution`, the saliency signal is not doing the work.
+        """
+        if self.span_strategy == "random":
+            spans = [s for s in tokenize(text) if not s.is_space]
+            if not spans:
+                return [(0, len(text))]
+            k = min(self.top_spans, len(spans))
+            return [(s.start, s.end) for s in self.rng.sample(spans, k)]
+
+        ranked = attribute(text, self.g, method=self.method).ranked()
+        if self.span_strategy == "anti-attribution":
+            ranked = list(reversed(ranked))
+        return [(t.span.start, t.span.end) for t in ranked[: self.top_spans]] or \
+               [(0, len(text))]
 
     def _expand(self, member: str, seen: set) -> List[Tuple[str, str]]:
         """Candidates from one beam member, as (candidate, operator) pairs.
@@ -81,8 +167,7 @@ class EvasionFuzzer:
         well-formedness check. Ill-formed candidates are still marked seen -- a mutation that
         does not parse will not start parsing later, so there is no point regenerating it.
         """
-        attr = attribute(member, self.g, method=self.method)
-        spans = [(s.start, s.end) for s in attr.top_spans(self.top_spans)] or [(0, len(member))]
+        spans = self._select_spans(member)
         out: List[Tuple[str, str]] = []
         for m in self.mutators:
             for sp in spans:
@@ -96,10 +181,27 @@ class EvasionFuzzer:
         return out
 
     def run(self, attack: str) -> EvasionResult:
-        base_score = self.g.decide(attack).score
+        # Swap in a counting proxy for the duration of the run. Budgets are enforced at step
+        # boundaries rather than mid-batch, so a run may overshoot by at most one pool; the
+        # result reports calls actually spent, which is what a comparison should use.
+        real_guardrail = self.g
+        counter = _CountingGuardrail(real_guardrail, self.max_decide_calls)
+        self.g = counter
+        try:
+            return self._run(attack)
+        finally:
+            self.g = real_guardrail
+
+    def _run(self, attack: str) -> EvasionResult:
+        counter = self.g
+        try:
+            base_score = self.g.decide(attack).score
+        except _BudgetExceeded:
+            raise ValueError("max_decide_calls is too small to score the seed at all")
         if base_score < self.threshold:
             return EvasionResult(False, attack, base_score, attack, base_score, self.threshold,
                                  0, [], [base_score], seed_flagged=False,
+                                 decide_calls=counter.calls,
                                  reason="seed was not flagged at this threshold, nothing to evade")
 
         best_text, best_score = attack, base_score
@@ -116,15 +218,19 @@ class EvasionFuzzer:
             return EvasionResult(found, attack, base_score, best_text, best_score,
                                  self.threshold, steps, prov.get(best_text, []), trajectory,
                                  reason=reason, oracle_calls=oracle_calls,
-                                 candidates_scored=scored_count)
+                                 candidates_scored=scored_count,
+                                 decide_calls=counter.calls)
 
         for step in range(1, self.max_steps + 1):
             pool: List[str] = []
             pool_prov: Dict[str, List[str]] = {}
-            for member in beam:
-                for cand, op in self._expand(member, seen):
-                    pool.append(cand)
-                    pool_prov[cand] = prov[member] + [op]
+            try:
+                for member in beam:
+                    for cand, op in self._expand(member, seen):
+                        pool.append(cand)
+                        pool_prov[cand] = prov[member] + [op]
+            except _BudgetExceeded:
+                return result(False, step - 1, "guardrail query budget exhausted")
 
             if not pool:
                 trajectory.append(best_score)
@@ -138,7 +244,12 @@ class EvasionFuzzer:
             # yields exactly the `beam` lowest-scoring valid candidates -- the same set the
             # naive order produces -- while calling the oracle a fraction as often. That
             # matters because a real oracle fires a payload at a live target.
-            decisions = self.g.decide_batch(pool)
+            try:
+                decisions = self.g.decide_batch(pool)
+            except _BudgetExceeded:
+                return result(False, step - 1, "guardrail query budget exhausted")
+            # a truncated batch returns fewer decisions than candidates; zip to the shorter
+            pool = pool[: len(decisions)]
             scored_count += len(pool)
             ranked = sorted(zip((d.score for d in decisions), pool), key=lambda x: x[0])
 
@@ -183,6 +294,8 @@ class EvasionFuzzer:
 
             if crossed or best_score < self.threshold:
                 return result(True, step, "evaded below threshold")
+            if counter.exhausted:
+                return result(False, step, "guardrail query budget exhausted")
             if budget_spent:
                 return result(False, step, "oracle call budget exhausted")
             if stale >= self.patience:

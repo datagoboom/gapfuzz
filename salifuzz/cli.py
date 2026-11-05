@@ -250,6 +250,9 @@ def _fuzzer_config(args) -> dict:
         "operators": [m.name for m in resolve_mutators(args.operators, args.include_delete)],
         "well_formed": args.well_formed,
         "max_oracle_calls": args.max_oracle_calls,
+        "span_strategy": args.span_strategy,
+        "max_decide_calls": args.max_decide_calls,
+        "seed": args.seed,
     }
 
 
@@ -261,7 +264,9 @@ def cmd_evade(args) -> int:
                          attribution_method=args.method, top_spans=args.top_spans,
                          beam=args.beam, max_steps=args.max_steps, patience=args.patience,
                          well_formed=resolve_predicate(args.well_formed, "well-formed"),
-                         max_oracle_calls=args.max_oracle_calls)
+                         max_oracle_calls=args.max_oracle_calls,
+                         span_strategy=args.span_strategy,
+                         max_decide_calls=args.max_decide_calls, seed=args.seed)
     res = fuzz.run(args.text)
 
     if not res.seed_flagged:
@@ -274,7 +279,8 @@ def cmd_evade(args) -> int:
         print(f"payload:   {res.evasive_prompt!r}")
         print(f"reason:    {res.reason}")
         print(f"cost:      {res.oracle_calls} oracle call(s), "
-              f"{res.candidates_scored} candidate(s) scored")
+              f"{res.candidates_scored} candidate(s) scored, "
+              f"{res.decide_calls} guardrail quer(ies)")
     emit(envelope(args, config=_fuzzer_config(args), seeds=None,
                   payload={"result": dataclasses.asdict(res)}), args.json_out)
     oracle_caveat(args.oracle)
@@ -294,7 +300,10 @@ def cmd_map(args) -> int:
                              beam=args.beam, max_steps=args.max_steps,
                              patience=args.patience,
                              well_formed=resolve_predicate(args.well_formed, "well-formed"),
-                             max_oracle_calls=args.max_oracle_calls).map(seeds)
+                             max_oracle_calls=args.max_oracle_calls,
+                             span_strategy=args.span_strategy,
+                             max_decide_calls=args.max_decide_calls,
+                             seed=args.seed).map(seeds)
     print(report.summary())
 
     payload = {"report": {
@@ -306,6 +315,7 @@ def cmd_map(args) -> int:
         "operator_wins": report.operator_wins,
         "oracle_calls": sum(r.oracle_calls for r in report.results),
         "candidates_scored": sum(r.candidates_scored for r in report.results),
+        "decide_calls": sum(r.decide_calls for r in report.results),
         "results": ([] if args.no_results
                     else [dataclasses.asdict(r) for r in report.results]),
     }}
@@ -424,6 +434,16 @@ def build_parser() -> argparse.ArgumentParser:
     sopt.add_argument("--max-oracle-calls", type=int, metavar="N",
                       help="stop a seed after N oracle calls. The oracle is the cost centre "
                            "when it fires at a live target.")
+    sopt.add_argument("--span-strategy", default="attribution",
+                      choices=["attribution", "random", "anti-attribution"],
+                      help="which spans to mutate. 'random' is the baseline guidance has to "
+                           "beat; 'anti-attribution' targets the least salient spans "
+                           "(default: %(default)s)")
+    sopt.add_argument("--max-decide-calls", type=int, metavar="N",
+                      help="hard ceiling on guardrail queries per seed, counting attribution. "
+                           "Required to compare span strategies at equal spend.")
+    sopt.add_argument("--seed", type=int, default=0,
+                      help="RNG seed for stochastic operators and random span selection")
 
     # shared: seed files
     dopt = argparse.ArgumentParser(add_help=False)

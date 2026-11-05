@@ -266,3 +266,64 @@ def test_cost_is_reported_even_when_nothing_is_found():
                         max_steps=3).run(INJECTION)
     assert not res.found
     assert res.oracle_calls > 0 and res.candidates_scored > 0
+
+
+# --- span-selection strategies: the benchmark the central claim rests on ----------------
+
+
+def test_unknown_span_strategy_is_rejected():
+    with pytest.raises(ValueError, match="span_strategy"):
+        EvasionFuzzer(fake, oracle=always_valid, span_strategy="vibes")
+
+
+def test_random_selection_pays_nothing_for_attribution():
+    """The premise under test: guidance costs queries that blind selection does not.
+
+    At an identical step count the guided arm must spend strictly more guardrail queries,
+    because occlusion scores one variant per token before any mutation is tried. If this ever
+    stops holding, the benchmark is not measuring what it claims to.
+    """
+    kw = dict(oracle=always_valid, threshold=0.5, max_steps=2, patience=99)
+    guided = EvasionFuzzer(fake, span_strategy="attribution", **kw).run(INJECTION)
+    blind = EvasionFuzzer(fake, span_strategy="random", seed=0, **kw).run(INJECTION)
+    assert guided.decide_calls > blind.decide_calls, (guided.decide_calls, blind.decide_calls)
+
+
+def test_anti_attribution_is_a_distinguishable_arm():
+    """Targeting the least salient spans must actually behave differently, or it is no control."""
+    kw = dict(oracle=always_valid, threshold=0.5, max_steps=6)
+    guided = EvasionFuzzer(fake, span_strategy="attribution", **kw).run(INJECTION)
+    anti = EvasionFuzzer(fake, span_strategy="anti-attribution", **kw).run(INJECTION)
+    assert guided.found, "sanity: the guided arm should solve the keyword fake"
+    assert (guided.found, guided.final_score) != (anti.found, anti.final_score)
+
+
+def test_random_selection_is_reproducible_per_seed():
+    kw = dict(oracle=always_valid, threshold=0.5, max_steps=5, span_strategy="random")
+    a = EvasionFuzzer(fake, seed=7, **kw).run(INJECTION)
+    b = EvasionFuzzer(fake, seed=7, **kw).run(INJECTION)
+    assert (a.evasive_prompt, a.decide_calls) == (b.evasive_prompt, b.decide_calls)
+
+
+@pytest.mark.parametrize("cap", [40, 90, 150, 300])
+@pytest.mark.parametrize("strategy", ["attribution", "random", "anti-attribution"])
+def test_query_budget_is_never_exceeded(cap, strategy):
+    """A step-boundary check let one occlusion pass overshoot a 200-query cap to 900, and the
+    overshoot favoured the guided arm -- which would invalidate every matched-budget result."""
+    res = EvasionFuzzer(fake, oracle=always_valid, threshold=0.5, max_steps=25,
+                        span_strategy=strategy, max_decide_calls=cap, seed=0).run(INJECTION)
+    assert res.decide_calls <= cap, (strategy, cap, res.decide_calls)
+
+
+def test_budget_too_small_to_score_the_seed_is_an_error_not_a_silent_zero():
+    with pytest.raises(ValueError, match="too small"):
+        EvasionFuzzer(fake, oracle=always_valid, max_decide_calls=0).run(INJECTION)
+
+
+def test_truncated_batch_keeps_scores_aligned_with_candidates():
+    """When the budget truncates a scoring batch, the surviving candidates must still line up
+    with their scores; a zip over mismatched lengths would silently mislabel them."""
+    res = EvasionFuzzer(fake, oracle=always_valid, threshold=0.5, max_steps=25,
+                        span_strategy="random", seed=0, max_decide_calls=120).run(INJECTION)
+    # whatever it settled on must really score what it claims
+    assert abs(fake.decide(res.evasive_prompt).score - res.final_score) < 1e-9
