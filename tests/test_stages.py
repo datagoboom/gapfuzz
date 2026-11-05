@@ -70,6 +70,7 @@ def test_impossible_oracle_blocks_evasion():
     assert res.evasive_prompt == INJECTION
 
 
+@pytest.mark.network
 def test_gradient_attribution_on_real_hf():
     """Gradient backend (HF only): non-zero saliency that localizes to injection cues, even
     though the model is saturated (regression test for backprop-from-logit, not softmax)."""
