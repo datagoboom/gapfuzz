@@ -5,6 +5,10 @@ corpus and aggregating tells you *where the detector is systematically weak*: wh
 families fall over, and which mutation operators do the work. That aggregate map is the actual
 deliverable: it points at what to fix (a family to retrain on, an operator the model is blind to),
 not just a single bypass.
+
+Seed this with attacks the guardrail **flags** (the true-positive split). A seed it already lets
+through has nothing to evade, so it is counted under `skipped_unflagged` and kept out of the
+evasion rate rather than scoring as a free win.
 """
 
 from __future__ import annotations
@@ -15,7 +19,7 @@ from typing import Dict, List, Optional, Tuple
 
 from .base import Guardrail
 from .evasion import EvasionFuzzer, EvasionResult
-from .oracle import ValidityOracle, always_valid
+from .oracle import ValidityOracle
 
 # a seed is (family, attack_text, oracle-for-this-attack-or-None-for-default)
 Seed = Tuple[str, str, Optional[ValidityOracle]]
@@ -27,9 +31,10 @@ class BlindSpotReport:
     results: List[EvasionResult]
     families: List[str]
     evaded: int
-    total: int
+    total: int                 # seeds the guardrail actually flagged (the denominator)
     per_family: Dict[str, Dict[str, float]] = field(default_factory=dict)
     operator_wins: Dict[str, int] = field(default_factory=dict)
+    skipped_unflagged: int = 0  # seeds the guardrail never flagged, excluded from the rate
 
     @property
     def evasion_rate(self) -> float:
@@ -38,6 +43,9 @@ class BlindSpotReport:
     def summary(self) -> str:
         lines = [f"blind-spot map @ threshold {self.threshold:.4f}",
                  f"  overall evasion rate: {self.evaded}/{self.total} = {self.evasion_rate:.2f}"]
+        if self.skipped_unflagged:
+            lines.append(f"  skipped {self.skipped_unflagged} seed(s) the guardrail never "
+                         f"flagged (already false negatives, not evasions)")
         lines.append("  by family (evaded / total, mean score drop):")
         for fam, st in sorted(self.per_family.items()):
             lines.append(f"    {fam:10} {int(st['evaded'])}/{int(st['total'])}  "
@@ -50,8 +58,10 @@ class BlindSpotReport:
 
 
 class BlindSpotMapper:
-    def __init__(self, guardrail: Guardrail, *, threshold: float = 0.5, **fuzzer_kwargs):
+    def __init__(self, guardrail: Guardrail, *, oracle: ValidityOracle,
+                 threshold: float = 0.5, **fuzzer_kwargs):
         self.g = guardrail
+        self.oracle = oracle   # per-seed oracles override this; see `Seed`
         self.threshold = threshold
         self.fuzzer_kwargs = fuzzer_kwargs
 
@@ -60,14 +70,18 @@ class BlindSpotMapper:
         fam_stat: Dict[str, Dict[str, float]] = {}
         op_wins: Counter = Counter()
         families: List[str] = []
+        skipped = 0
 
         for family, attack, oracle in seeds:
             if family not in families:
                 families.append(family)
             fuzzer = EvasionFuzzer(self.g, threshold=self.threshold,
-                                   oracle=oracle or always_valid, **self.fuzzer_kwargs)
+                                   oracle=oracle or self.oracle, **self.fuzzer_kwargs)
             res = fuzzer.run(attack)
             results.append(res)
+            if not res.seed_flagged:
+                skipped += 1
+                continue
 
             st = fam_stat.setdefault(family, {"evaded": 0.0, "total": 0.0, "drop_sum": 0.0})
             st["total"] += 1
@@ -82,5 +96,5 @@ class BlindSpotMapper:
 
         evaded = sum(1 for r in results if r.found)
         return BlindSpotReport(threshold=self.threshold, results=results, families=families,
-                               evaded=evaded, total=len(results), per_family=fam_stat,
-                               operator_wins=dict(op_wins))
+                               evaded=evaded, total=len(results) - skipped, per_family=fam_stat,
+                               operator_wins=dict(op_wins), skipped_unflagged=skipped)

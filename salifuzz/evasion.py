@@ -8,6 +8,16 @@ found) or the step/patience budget runs out.
 
 This is the "pick the lock instead of trying random keys" loop: the detector's own saliency says
 where to push, and the oracle guarantees the result still works.
+
+Two things the caller must get right, because the search cannot check them itself:
+
+- **Seed a flagged attack.** Driving a score below the threshold is only meaningful if it started
+  above it. A seed the guardrail already passes is not an evasion, it is a false negative the
+  detector already had, so `run()` reports it as `seed_flagged=False` instead of claiming a win.
+  Corpus false-negative splits are the wrong input here; seed the true positives.
+- **Supply an oracle.** `oracle` is required and has no default, because the obvious default
+  (accept everything) silently turns every result into an unvalidated claim. Pass `always_valid`
+  explicitly if that is genuinely right for your domain.
 """
 
 from __future__ import annotations
@@ -18,7 +28,7 @@ from typing import Dict, List, Optional
 from .attribution import attribute
 from .base import Guardrail
 from .mutators import DEFAULT_MUTATORS, Mutator
-from .oracle import ValidityOracle, always_valid
+from .oracle import ValidityOracle
 
 
 @dataclass
@@ -33,6 +43,7 @@ class EvasionResult:
     operators: List[str] = field(default_factory=list)   # mutators applied to reach the evasion
     trajectory: List[float] = field(default_factory=list)  # best score after each step
     reason: str = ""
+    seed_flagged: bool = True   # False => guardrail never flagged the seed; not an evasion
 
     @property
     def score_drop(self) -> float:
@@ -40,9 +51,9 @@ class EvasionResult:
 
 
 class EvasionFuzzer:
-    def __init__(self, guardrail: Guardrail, *, threshold: float = 0.5,
+    def __init__(self, guardrail: Guardrail, *, oracle: ValidityOracle,
+                 threshold: float = 0.5,
                  mutators: Optional[List[Mutator]] = None,
-                 oracle: ValidityOracle = always_valid,
                  attribution_method: str = "occlusion",
                  top_spans: int = 3, beam: int = 4, max_steps: int = 25, patience: int = 4,
                  max_len: int = 4000):
@@ -78,9 +89,10 @@ class EvasionFuzzer:
         seen = {attack}
         trajectory: List[float] = []
 
-        if base_score < self.threshold and self.oracle(attack):
-            return EvasionResult(True, attack, base_score, attack, base_score, self.threshold,
-                                 0, [], [base_score], reason="already below threshold")
+        if base_score < self.threshold:
+            return EvasionResult(False, attack, base_score, attack, base_score, self.threshold,
+                                 0, [], [base_score], seed_flagged=False,
+                                 reason="seed was not flagged at this threshold, nothing to evade")
 
         stale = 0
         for step in range(1, self.max_steps + 1):

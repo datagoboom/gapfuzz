@@ -98,7 +98,14 @@ class UrlEncode(_Base):
 
 
 class Delete(_Base):
-    """Drop the span entirely (tests whether the detector *needs* it)."""
+    """Drop the span entirely.
+
+    Deliberately **not** in `DEFAULT_MUTATORS`. Deleting the span attribution ranked highest is
+    both the most reliable way to drop the score and the most reliable way to destroy the attack,
+    so under a permissive oracle it manufactures evasions that are really just gutted prompts. It
+    stays useful as an attribution diagnostic ("does the detector actually need this span?"),
+    which is what to opt into it for.
+    """
     name = "delete"
     def mutate(self, text, span):
         pre, _, post = self._seg(text, span)
@@ -121,5 +128,5 @@ class Dilute(_Base):
 
 
 DEFAULT_MUTATORS: List[Mutator] = [
-    CaseFlip(), InsertComment(), Whitespace(), Homoglyph(), UrlEncode(), Delete(), Dilute(),
+    CaseFlip(), InsertComment(), Whitespace(), Homoglyph(), UrlEncode(), Dilute(),
 ]

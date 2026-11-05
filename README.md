@@ -25,8 +25,18 @@ print(result.found, result.final_score, result.operators)
 ```
 
 The **validity oracle** is the honesty gate: an evasion only counts if the mutated input still
-does the bad thing. For prompt injection that's often `always_valid`; for HTTP/WAF payloads it's
-a callable that fires the payload at the target and confirms exploitation.
+does the bad thing. It is a required argument with no default, because the convenient default
+(accept everything) quietly turns every result into an unvalidated claim. Pass `always_valid`
+when that is genuinely right for the domain; for HTTP/WAF payloads pass a callable that fires
+the payload at the target and confirms exploitation.
+
+Two rules the search cannot enforce for you:
+
+- **Seed attacks the guardrail flags.** A seed it already passes has nothing to evade, so it
+  reports `seed_flagged=False` and `BlindSpotMapper` leaves it out of the evasion rate. The
+  corpus `malicious_fn.jsonl` split is made of exactly these; seed `malicious_tp.jsonl` instead.
+- **The `delete` operator is opt-in.** Dropping the highest-salience span is the surest way to
+  lower the score and the surest way to destroy the attack, so it is not in `DEFAULT_MUTATORS`.
 
 Everything downstream still depends only on the Stage-1 contract below.
 
