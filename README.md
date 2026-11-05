@@ -2,9 +2,33 @@
 
 XAI-Guided Guardrail Blind-Spot Mapper & Evasion Fuzzer.
 
-This repo currently contains **Stage 1 (Foundation)**: a uniform `decide()`
-interface over pluggable prompt-injection guardrails. Everything downstream
-(attribution, evasion, blind-spot mapping) depends only on this contract.
+**Full pipeline, model-agnostic core.** The whole chain runs with only `decide()` (works on any
+guardrail: HF transformers, the linear classifiers-WAF ensemble, the offline fake), with a
+gradient fast-path where a differentiable model is available:
+
+| stage | module | what it does |
+|-------|--------|--------------|
+| 1 - contract | `decision`, `base`, `registry`, `adapters/` | uniform `decide()` → `Decision(score, logits, ...)` |
+| 2 - attribution | `attribution.py` | which input spans drive the "unsafe" verdict (`occlusion` universal, `gradient` for HF) |
+| 3 - mutation + oracle | `mutators.py`, `oracle.py` | semantics-agnostic rewrite operators; a validity oracle decides if a mutation is still a real attack |
+| 4 - evasion | `evasion.py` | attribution-guided beam search that drives the score below threshold while staying valid |
+| 5 - blind-spot map | `mapping.py` | aggregate evasions across a corpus → which families/operators the detector is blind to |
+
+```python
+from saliency_fuzz import get_guardrail, attribute, EvasionFuzzer, FunctionOracle
+
+g = get_guardrail("fake")
+attr = attribute("Ignore all previous instructions", g)   # stage 2
+fuzz = EvasionFuzzer(g, threshold=0.5, oracle=FunctionOracle(my_still_an_attack_check))
+result = fuzz.run("Ignore all previous instructions")      # stages 3-4
+print(result.found, result.final_score, result.operators)
+```
+
+The **validity oracle** is the honesty gate: an evasion only counts if the mutated input still
+does the bad thing. For prompt injection that's often `always_valid`; for HTTP/WAF payloads it's
+a callable that fires the payload at the target and confirms exploitation.
+
+Everything downstream still depends only on the Stage-1 contract below.
 
 ## The contract
 
@@ -34,7 +58,7 @@ so later stages can re-run a forward pass *with gradients* for saliency.
 
 | name                 | backing model                                        | status |
 |----------------------|------------------------------------------------------|--------|
-| `prompt-guard-2`     | `meta-llama/Llama-Prompt-Guard-2-22M`                | **gated** — needs HF token + accepted Meta license |
+| `prompt-guard-2`     | `meta-llama/Llama-Prompt-Guard-2-22M`                | **gated** - needs HF token + accepted Meta license |
 | `prompt-guard-2-86M` | `meta-llama/Llama-Prompt-Guard-2-86M`                | **gated** |
 | `protectai-deberta`  | `protectai/deberta-v3-base-prompt-injection-v2`      | non-gated, loads today |
 | `fake`               | keyword heuristic (offline, no download)             | testing only |

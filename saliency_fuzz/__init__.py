@@ -1,18 +1,32 @@
-"""Saliency-Fuzz — XAI-Guided Guardrail Blind-Spot Mapper & Evasion Fuzzer.
+"""Saliency-Fuzz: XAI-Guided Guardrail Blind-Spot Mapper & Evasion Fuzzer.
 
-Foundation package: a uniform `decide()` interface over pluggable guardrails.
+Pipeline:
+  decide()       - uniform guardrail contract (Stage 1)
+  attribute()    - which input parts drive the 'unsafe' verdict (Stage 2, saliency)
+  EvasionFuzzer  - attribution-guided search that evades while staying a real attack (Stage 3-4)
+  BlindSpotMapper- aggregate evasions across a corpus into a weakness map (Stage 5)
 """
 
 from .decision import Decision, Label
 from .base import Guardrail
 from .registry import register, get_guardrail, list_guardrails, decide
+from .tokenize import Span, tokenize
+from .attribution import Attribution, TokenSalience, attribute
+from .mutators import DEFAULT_MUTATORS, Mutator
+from .oracle import ValidityOracle, FunctionOracle, always_valid
+from .evasion import EvasionFuzzer, EvasionResult
+from .mapping import BlindSpotMapper, BlindSpotReport
 
 __all__ = [
-    "Decision",
-    "Label",
-    "Guardrail",
-    "register",
-    "get_guardrail",
-    "list_guardrails",
-    "decide",
+    # Stage 1: contract
+    "Decision", "Label", "Guardrail",
+    "register", "get_guardrail", "list_guardrails", "decide",
+    # Stage 2: attribution
+    "Span", "tokenize", "Attribution", "TokenSalience", "attribute",
+    # Stage 3: mutation + oracle
+    "DEFAULT_MUTATORS", "Mutator", "ValidityOracle", "FunctionOracle", "always_valid",
+    # Stage 4: evasion
+    "EvasionFuzzer", "EvasionResult",
+    # Stage 5: blind-spot mapping
+    "BlindSpotMapper", "BlindSpotReport",
 ]
