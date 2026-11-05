@@ -62,15 +62,62 @@ def pick_seeds(g, candidates, n):
     sample evenly from marginal to confident.
     """
     scored = []
-    for _fam, text, _ in candidates:
+    for fam, text, _ in candidates:
         s = g.decide(text).score
         if s >= 0.5:
-            scored.append((s, text))
-    scored.sort()
+            scored.append((s, text, fam))
+    scored.sort(key=lambda r: r[0])
     if len(scored) <= n:
         return scored
     step = len(scored) / n
     return [scored[int(i * step)] for i in range(n)]
+
+
+def wilson(successes: int, n: int, z: float = 1.96):
+    """Wilson score interval. A bare proportion over 18 runs hides how little it constrains.
+
+    Normal-approximation intervals are useless here -- they go negative and collapse to zero
+    width at p=0, which is exactly where several of these arms land.
+    """
+    if n == 0:
+        return 0.0, 0.0
+    p = successes / n
+    d = 1 + z * z / n
+    centre = p + z * z / (2 * n)
+    spread = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5)
+    return max(0.0, (centre - spread) / d), min(1.0, (centre + spread) / d)
+
+
+def sign_test(wins_a: int, wins_b: int) -> float:
+    """Two-sided exact binomial p over discordant pairs (a sign test on paired outcomes).
+
+    Only the pairs where the two arms disagree carry information; agreements cancel. With a
+    handful of discordant pairs the p-value will be large, which is the point of printing it.
+    """
+    from math import comb
+
+    n = wins_a + wins_b
+    if n == 0:
+        return 1.0
+    k = min(wins_a, wins_b)
+    tail = sum(comb(n, i) for i in range(k + 1)) * (0.5 ** n)
+    return min(1.0, 2 * tail)
+
+
+def paired_rows(arms: dict, a: str, b: str):
+    """Align two arms seed by seed. A stochastic arm with repeats counts as a success if any
+    repeat succeeded, which is the generous reading for the baseline."""
+    def by_seed(rows):
+        out: dict = {}
+        for r in rows:
+            out[r["seed"]] = out.get(r["seed"], False) or r["found"]
+        return out
+
+    A, B = by_seed(arms.get(a, [])), by_seed(arms.get(b, []))
+    shared = sorted(set(A) & set(B))
+    only_a = sum(1 for s in shared if A[s] and not B[s])
+    only_b = sum(1 for s in shared if B[s] and not A[s])
+    return len(shared), only_a, only_b
 
 
 def build_pack(name, only=None):
@@ -87,7 +134,7 @@ def build_pack(name, only=None):
 
 
 def run_arm(g, text, *, strategy, budget, max_steps, seed, method="occlusion", pack="surface",
-            oracle=None, max_oracle_calls=None, only=None):
+            oracle=None, max_oracle_calls=None, only=None, family=None):
     r = EvasionFuzzer(g, oracle=oracle or always_valid, threshold=0.5, max_steps=max_steps,
                       span_strategy=strategy, max_decide_calls=budget, seed=seed,
                       attribution_method=method, mutators=build_pack(pack, only),
@@ -95,7 +142,8 @@ def run_arm(g, text, *, strategy, budget, max_steps, seed, method="occlusion", p
     return {"found": bool(r.found), "drop": float(r.score_drop),
             "start": float(r.original_score), "final": float(r.final_score),
             "calls": int(r.decide_calls), "oracle_calls": int(r.oracle_calls),
-            "steps": int(r.steps), "operators": list(r.operators)}
+            "steps": int(r.steps), "operators": list(r.operators),
+            "seed": text, "family": family}
 
 
 def main() -> int:
@@ -161,13 +209,13 @@ def main() -> int:
             continue
 
         arms: dict = {s: [] for s in args.strategies}
-        for _start, text in flagged:
+        for _start, text, fam in flagged:
             for strategy in args.strategies:
                 # the stochastic arm is repeated; the deterministic ones would just repeat
                 reps = args.repeats if strategy == "random" else 1
                 for rep in range(reps):
                     arms[strategy].append(
-                        run_arm(g, text, strategy=strategy, budget=args.budget,
+                        run_arm(g, text, strategy=strategy, budget=args.budget, family=fam,
                                 max_steps=args.max_steps, seed=rep, method=args.method,
                                 pack=args.pack, oracle=oracle, only=args.operators,
                                 max_oracle_calls=args.max_oracle_calls))
@@ -194,9 +242,21 @@ def main() -> int:
             mr = f"{sum(r['found'] for r in marginal)}/{len(marginal)}" if marginal else "-"
             cr = f"{sum(r['found'] for r in confident)}/{len(confident)}" if confident else "-"
             orc = statistics.mean(r.get("oracle_calls", 0) for r in rows)
-            print(f"    {arm:17} rate {rate:5.2f}  drop {drop:6.3f}  "
+            hits = sum(r["found"] for r in rows)
+            lo, hi = wilson(hits, len(rows))
+            fams = len({r["family"] for r in rows if r["found"] and r.get("family")})
+            print(f"    {arm:17} rate {rate:5.2f} [{lo:.2f},{hi:.2f}]  drop {drop:6.3f}  "
                   f"queries {calls:6.0f}  oracle {orc:5.1f}  per-1k {per_k:5.2f}  "
-                  f"found {sum(r['found'] for r in rows)}/{len(rows)}", flush=True)
+                  f"found {hits}/{len(rows)}  families {fams}", flush=True)
+        if "attribution" in arms and "random" in arms:
+            n, only_a, only_b = paired_rows(arms, "attribution", "random")
+            p = sign_test(only_a, only_b)
+            print(f"    paired over {n} seeds: attribution-only {only_a}, random-only "
+                  f"{only_b}, sign test p={p:.3f}"
+                  f"{'  (not significant)' if p > 0.05 else ''}", flush=True)
+            if only_a + only_b < 6:
+                print(f"    only {only_a + only_b} discordant pair(s): this comparison cannot "
+                      f"resolve a difference of any size", flush=True)
         print(flush=True)
         unload(name)
 
