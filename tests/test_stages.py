@@ -327,3 +327,26 @@ def test_truncated_batch_keeps_scores_aligned_with_candidates():
                         span_strategy="random", seed=0, max_decide_calls=120).run(INJECTION)
     # whatever it settled on must really score what it claims
     assert abs(fake.decide(res.evasive_prompt).score - res.final_score) < 1e-9
+
+
+def test_budget_proxy_does_not_hide_the_guardrails_own_attributes():
+    """Gradient attribution reads .model/.tokenizer off the guardrail, not through decide().
+
+    The counting proxy that enforces the query budget wraps the guardrail for the duration of a
+    run, so anything it fails to forward simply disappears -- which broke
+    attribution_method="gradient" without any test noticing, because the gradient test calls
+    attribute() directly rather than going through the fuzzer.
+    """
+    from salifuzz.evasion import _CountingGuardrail
+
+    class WithExtras(type(fake)):
+        model = "sentinel-model"
+        tokenizer = "sentinel-tokenizer"
+        positive_index = 1
+
+    proxied = _CountingGuardrail(WithExtras(), limit=100)
+    assert proxied.model == "sentinel-model"
+    assert proxied.tokenizer == "sentinel-tokenizer"
+    assert proxied.positive_index == 1
+    with pytest.raises(AttributeError):
+        proxied.nonexistent_attribute

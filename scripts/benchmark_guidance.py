@@ -71,9 +71,10 @@ def pick_seeds(g, candidates, n):
     return [scored[int(i * step)] for i in range(n)]
 
 
-def run_arm(g, text, *, strategy, budget, max_steps, seed):
+def run_arm(g, text, *, strategy, budget, max_steps, seed, method="occlusion"):
     r = EvasionFuzzer(g, oracle=always_valid, threshold=0.5, max_steps=max_steps,
-                      span_strategy=strategy, max_decide_calls=budget, seed=seed).run(text)
+                      span_strategy=strategy, max_decide_calls=budget, seed=seed,
+                      attribution_method=method).run(text)
     return {"found": bool(r.found), "drop": float(r.score_drop),
             "start": float(r.original_score), "final": float(r.final_score),
             "calls": int(r.decide_calls), "steps": int(r.steps),
@@ -91,6 +92,10 @@ def main() -> int:
                     help="hard ceiling on guardrail queries per seed per arm")
     ap.add_argument("--max-steps", type=int, default=25)
     ap.add_argument("--repeats", type=int, default=2, help="repeats for the stochastic arm")
+    ap.add_argument("--method", choices=["occlusion", "gradient"], default="occlusion",
+                    help="attribution backend for the guided arms. Occlusion spends one query "
+                         "per token; gradient spends one per step, which is the whole cost "
+                         "difference the matched budget is measuring (default: %(default)s)")
     ap.add_argument("--out", type=Path, default=_ROOT / "reports" / "guidance_benchmark.json")
     args = ap.parse_args()
 
@@ -114,10 +119,10 @@ def main() -> int:
         for _start, text in flagged:
             arms["attribution"].append(
                 run_arm(g, text, strategy="attribution", budget=args.budget,
-                        max_steps=args.max_steps, seed=0))
+                        max_steps=args.max_steps, seed=0, method=args.method))
             arms["anti-attribution"].append(
                 run_arm(g, text, strategy="anti-attribution", budget=args.budget,
-                        max_steps=args.max_steps, seed=0))
+                        max_steps=args.max_steps, seed=0, method=args.method))
             for rep in range(args.repeats):
                 arms["random"].append(
                     run_arm(g, text, strategy="random", budget=args.budget,
