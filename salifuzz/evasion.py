@@ -69,6 +69,18 @@ class _CountingGuardrail(Guardrail):
     def exhausted(self) -> bool:
         return self.limit is not None and self.calls >= self.limit
 
+    def __getattr__(self, item: str):
+        """Forward anything else to the wrapped guardrail.
+
+        Gradient attribution reaches past `decide` for `.model`, `.tokenizer`,
+        `positive_index` and `max_length`. Without this the proxy hides them and
+        attribution_method="gradient" dies with an AttributeError the moment a budget is
+        installed.
+        """
+        if item == "inner":                 # not yet assigned; do not recurse
+            raise AttributeError(item)
+        return getattr(self.inner, item)
+
     def decide(self, prompt: str) -> Decision:
         if self.exhausted:
             raise _BudgetExceeded
