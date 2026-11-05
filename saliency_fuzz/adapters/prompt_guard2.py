@@ -1,4 +1,4 @@
-"""Meta Prompt Guard 2 adapter — the project's primary target guardrail.
+"""Meta Prompt Guard 2 adapter: the project's primary target guardrail.
 
 Model cards:
   - meta-llama/Llama-Prompt-Guard-2-86M
@@ -9,7 +9,7 @@ Both are binary sequence classifiers with id2label = {0: "LABEL_0" (benign),
 "malicious"/"jailbreak" flag.
 
 =====================================================================
- GATING / AUTH — READ THIS
+ GATING / AUTH - READ THIS
 =====================================================================
 These repos are **gated** on the Hugging Face Hub. Loading them requires:
   1. An HF account that has accepted Meta's license on the model page, AND

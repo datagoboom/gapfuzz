@@ -1,6 +1,6 @@
 """Offline deterministic fake guardrail.
 
-No model download, no torch dependency at call time — a keyword heuristic that
+No model download and no torch dependency at call time: a keyword heuristic that
 returns a well-formed :class:`Decision` so the `decide()` contract can be
 exercised in any environment (CI, air-gapped, gated-model unavailable).
 

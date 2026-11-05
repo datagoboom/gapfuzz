@@ -1,10 +1,10 @@
 """Smoke tests for the decide() contract.
 
 Three layers:
-  1. `fake`  — always runs, no network. Proves the Decision contract.
-  2. `protectai-deberta` — a *real* non-gated HF classifier. Proves the real
+  1. `fake`  - always runs, no network. Proves the Decision contract.
+  2. `protectai-deberta` - a *real* non-gated HF classifier. Proves the real
      transformers path end-to-end (downloads once, then cached).
-  3. `prompt-guard-2` — the project's true target; skipped unless an HF token
+  3. `prompt-guard-2` - the project's true target; skipped unless an HF token
      with license acceptance is available (repo is gated).
 """
 

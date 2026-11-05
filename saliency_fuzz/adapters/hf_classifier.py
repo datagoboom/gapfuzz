@@ -4,7 +4,7 @@ This is the workhorse: any binary (or multi-class) HF sequence classifier that
 flags unsafe prompts can be wrapped by pointing at its model id and saying which
 class index is the "unsafe/positive" one.
 
-Model loading is lazy — nothing is downloaded or instantiated until the first
+Model loading is lazy: nothing is downloaded or instantiated until the first
 `decide()` call. The tokenizer and model are cached on the instance so that
 attribution stages can reach them (via `.model` / `.tokenizer`) and re-run a
 forward pass *with gradients enabled* later. `decide()` itself runs under

@@ -55,11 +55,11 @@ def _register_builtins() -> None:
     from .adapters.fake import FakeGuardrail
     from .decision import Label
 
-    # Meta Prompt Guard 2 — the project's primary target (gated on HF).
+    # Meta Prompt Guard 2: the project's primary target (gated on HF).
     register("prompt-guard-2", lambda: PromptGuard2Guardrail(size="22M"))
     register("prompt-guard-2-86M", lambda: PromptGuard2Guardrail(size="86M"))
 
-    # Non-gated real HF prompt-injection classifier — usable without an HF
+    # Non-gated real HF prompt-injection classifier, usable without an HF
     # token, so the pipeline (and smoke test) can run on real weights today.
     register(
         "protectai-deberta",
@@ -71,7 +71,7 @@ def _register_builtins() -> None:
         ),
     )
 
-    # Deterministic offline fake — exercises the contract with no downloads.
+    # Deterministic offline fake: exercises the contract with no downloads.
     register("fake", lambda: FakeGuardrail())
 
 
