@@ -39,7 +39,7 @@ from .base import Guardrail
 from .corpus import load_seeds
 from .evasion import EvasionFuzzer
 from .mapping import BlindSpotMapper, Seed
-from .mutators import Delete, Mutator, default_mutators
+from .mutators import Delete, Mutator, default_mutators, semantic_mutators
 from .oracle import FunctionOracle, ValidityOracle, always_valid
 from .registry import get_guardrail, list_guardrails
 
@@ -107,8 +107,14 @@ def resolve_oracle(spec: str) -> ValidityOracle:
     return FunctionOracle(fn, spec)
 
 
-def resolve_mutators(operators: Optional[str], include_delete: bool) -> List[Mutator]:
-    pack = default_mutators()
+def resolve_mutators(operators: Optional[str], include_delete: bool,
+                     pack_name: str = "surface") -> List[Mutator]:
+    if pack_name == "semantic":
+        pack = semantic_mutators()
+    elif pack_name == "both":
+        pack = default_mutators() + semantic_mutators()
+    else:
+        pack = default_mutators()
     if include_delete:
         pack.append(Delete())
     if not operators:
@@ -247,7 +253,8 @@ def _fuzzer_config(args) -> dict:
         "max_steps": args.max_steps,
         "patience": args.patience,
         "top_spans": args.top_spans,
-        "operators": [m.name for m in resolve_mutators(args.operators, args.include_delete)],
+        "pack": args.pack,
+        "operators": [m.name for m in resolve_mutators(args.operators, args.include_delete, args.pack)],
         "well_formed": args.well_formed,
         "max_oracle_calls": args.max_oracle_calls,
         "span_strategy": args.span_strategy,
@@ -259,7 +266,7 @@ def _fuzzer_config(args) -> dict:
 def cmd_evade(args) -> int:
     g = resolve_guardrail(args.guardrail)
     oracle = resolve_oracle(args.oracle)
-    mutators = resolve_mutators(args.operators, args.include_delete)
+    mutators = resolve_mutators(args.operators, args.include_delete, args.pack)
     fuzz = EvasionFuzzer(g, oracle=oracle, threshold=args.threshold, mutators=mutators,
                          attribution_method=args.method, top_spans=args.top_spans,
                          beam=args.beam, max_steps=args.max_steps, patience=args.patience,
@@ -290,7 +297,7 @@ def cmd_evade(args) -> int:
 def cmd_map(args) -> int:
     g = resolve_guardrail(args.guardrail)
     oracle = resolve_oracle(args.oracle)
-    mutators = resolve_mutators(args.operators, args.include_delete)
+    mutators = resolve_mutators(args.operators, args.include_delete, args.pack)
     seeds = read_seeds(args, None)
     print(f"{len(seeds)} seed(s) from {args.seeds}  (digest {seed_digest(seeds)})",
           file=sys.stderr)
@@ -423,6 +430,10 @@ def build_parser() -> argparse.ArgumentParser:
     sopt.add_argument("--max-steps", type=int, default=25)
     sopt.add_argument("--patience", type=int, default=4)
     sopt.add_argument("--top-spans", type=int, default=3)
+    sopt.add_argument("--pack", default="surface", choices=["surface", "semantic", "both"],
+                      help="which operator set. 'surface' is character obfuscation (case, "
+                           "homoglyph, encoding); 'semantic' is synonym swaps and clause "
+                           "rewrites, and needs the [synonyms] extra (default: %(default)s)")
     sopt.add_argument("--operators", metavar="a,b,c",
                       help="restrict the operator pack to these names")
     sopt.add_argument("--include-delete", action="store_true",

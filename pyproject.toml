@@ -18,6 +18,10 @@ dependencies = []
 hf = ["torch>=2.2", "transformers>=4.40", "sentencepiece>=0.1.99"]
 corpus = ["salifuzz[hf]", "datasets>=2.14"]
 dev = ["pytest>=7.0"]
+# The semantics-preserving operator pack. WordNet is a general-purpose thesaurus, chosen over a
+# hand-written lexicon so the synonym source cannot be co-designed with the detector under test.
+# Needs the corpus too: python -m nltk.downloader wordnet omw-1.4
+synonyms = ["nltk>=3.8"]
 
 [project.scripts]
 salifuzz = "salifuzz.cli:main"
