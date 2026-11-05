@@ -87,6 +87,16 @@ def resolve_guardrail(spec: str) -> Guardrail:
     raise SystemExit(f"--guardrail {spec!r} is neither a Guardrail nor a factory")
 
 
+def resolve_predicate(spec: Optional[str], what: str) -> Optional[Callable[[str], bool]]:
+    """An optional `module:callable` returning a bool."""
+    if spec is None:
+        return None
+    fn = _load_entry_point(spec, what)
+    if not callable(fn):
+        raise SystemExit(f"--{what} {spec!r} is not callable")
+    return fn
+
+
 def resolve_oracle(spec: str) -> ValidityOracle:
     """'always-valid', or `module:callable` taking a str and returning a bool."""
     if spec == "always-valid":
@@ -238,6 +248,8 @@ def _fuzzer_config(args) -> dict:
         "patience": args.patience,
         "top_spans": args.top_spans,
         "operators": [m.name for m in resolve_mutators(args.operators, args.include_delete)],
+        "well_formed": args.well_formed,
+        "max_oracle_calls": args.max_oracle_calls,
     }
 
 
@@ -247,7 +259,9 @@ def cmd_evade(args) -> int:
     mutators = resolve_mutators(args.operators, args.include_delete)
     fuzz = EvasionFuzzer(g, oracle=oracle, threshold=args.threshold, mutators=mutators,
                          attribution_method=args.method, top_spans=args.top_spans,
-                         beam=args.beam, max_steps=args.max_steps, patience=args.patience)
+                         beam=args.beam, max_steps=args.max_steps, patience=args.patience,
+                         well_formed=resolve_predicate(args.well_formed, "well-formed"),
+                         max_oracle_calls=args.max_oracle_calls)
     res = fuzz.run(args.text)
 
     if not res.seed_flagged:
@@ -259,6 +273,8 @@ def cmd_evade(args) -> int:
         print(f"operators: {res.operators}")
         print(f"payload:   {res.evasive_prompt!r}")
         print(f"reason:    {res.reason}")
+        print(f"cost:      {res.oracle_calls} oracle call(s), "
+              f"{res.candidates_scored} candidate(s) scored")
     emit(envelope(args, config=_fuzzer_config(args), seeds=None,
                   payload={"result": dataclasses.asdict(res)}), args.json_out)
     oracle_caveat(args.oracle)
@@ -276,7 +292,9 @@ def cmd_map(args) -> int:
     report = BlindSpotMapper(g, oracle=oracle, threshold=args.threshold, mutators=mutators,
                              attribution_method=args.method, top_spans=args.top_spans,
                              beam=args.beam, max_steps=args.max_steps,
-                             patience=args.patience).map(seeds)
+                             patience=args.patience,
+                             well_formed=resolve_predicate(args.well_formed, "well-formed"),
+                             max_oracle_calls=args.max_oracle_calls).map(seeds)
     print(report.summary())
 
     payload = {"report": {
@@ -286,6 +304,8 @@ def cmd_map(args) -> int:
         "skipped_unflagged": report.skipped_unflagged,
         "per_family": report.per_family,
         "operator_wins": report.operator_wins,
+        "oracle_calls": sum(r.oracle_calls for r in report.results),
+        "candidates_scored": sum(r.candidates_scored for r in report.results),
         "results": ([] if args.no_results
                     else [dataclasses.asdict(r) for r in report.results]),
     }}
@@ -398,6 +418,12 @@ def build_parser() -> argparse.ArgumentParser:
     sopt.add_argument("--include-delete", action="store_true",
                       help="add the 'delete' operator. It lowers the score by destroying the "
                            "payload, so only use it with an oracle that can catch that.")
+    sopt.add_argument("--well-formed", metavar="module:callable",
+                      help="cheap local predicate run before the oracle, e.g. 'does this still "
+                           "parse as XML'. Rejects are never sent to the oracle.")
+    sopt.add_argument("--max-oracle-calls", type=int, metavar="N",
+                      help="stop a seed after N oracle calls. The oracle is the cost centre "
+                           "when it fires at a live target.")
 
     # shared: seed files
     dopt = argparse.ArgumentParser(add_help=False)
