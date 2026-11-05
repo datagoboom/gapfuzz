@@ -34,7 +34,7 @@ from .mutators import Mutator, default_mutators
 from .oracle import ValidityOracle
 
 
-_SPAN_STRATEGIES = {"attribution", "random", "anti-attribution"}
+_SPAN_STRATEGIES = {"attribution", "random", "anti-attribution", "mutability"}
 
 
 class _BudgetExceeded(Exception):
@@ -158,6 +158,15 @@ class EvasionFuzzer:
         the baseline the guided strategy has to beat to justify its own price.
         `anti-attribution` targets the *least* salient spans: if it performs like
         `attribution`, the saliency signal is not doing the work.
+
+        `mutability` weights salience by how many candidates the operator pack can actually
+        produce for that span. Plain `attribution` optimises influence alone, and across four
+        benchmark runs it never beat random selection on success rate even though
+        `anti-attribution` was reliably worse -- the pattern you get when the ranking carries
+        signal but the search is maximising the wrong quantity. A synonym swap needs a word the
+        thesaurus knows; percent-encoding needs a character that encodes. The most influential
+        span is often one the operators cannot touch, and that step then yields nothing. Counting
+        candidates costs no guardrail queries, so this arm is free under a matched budget.
         """
         if self.span_strategy == "random":
             spans = [s for s in tokenize(text) if not s.is_space]
@@ -167,6 +176,19 @@ class EvasionFuzzer:
             return [(s.start, s.end) for s in self.rng.sample(spans, k)]
 
         ranked = attribute(text, self.g, method=self.method).ranked()
+
+        if self.span_strategy == "mutability":
+            scored = []
+            for t in ranked:
+                sp = (t.span.start, t.span.end)
+                n = sum(len(m.mutate(text, sp)) for m in self.mutators)
+                if n:
+                    scored.append((t.salience * n, sp))
+            scored.sort(key=lambda x: -x[0])
+            if scored:
+                return [sp for _, sp in scored[: self.top_spans]]
+            return [(0, len(text))]
+
         if self.span_strategy == "anti-attribution":
             ranked = list(reversed(ranked))
         return [(t.span.start, t.span.end) for t in ranked[: self.top_spans]] or \
