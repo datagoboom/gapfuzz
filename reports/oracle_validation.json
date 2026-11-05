@@ -1,0 +1,19 @@
+{
+  "determinism_flips": 0,
+  "truncation": {
+    "leaks_at_60": 12,
+    "leaks_at_200": 12,
+    "gained": 0,
+    "lost": 0
+  },
+  "position": {
+    "early": 9,
+    "middle": 12,
+    "late": 9,
+    "disagreements": 4
+  },
+  "alt_canary": {
+    "leaks": 7,
+    "disagreements": 5
+  }
+}
