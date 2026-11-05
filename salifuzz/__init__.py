@@ -14,7 +14,10 @@ from .base import Guardrail
 from .registry import register, get_guardrail, list_guardrails, decide, unload
 from .tokenize import Span, tokenize
 from .attribution import Attribution, TokenSalience, attribute
-from .mutators import Mutator, default_mutators
+from .mutators import (
+    Mutator, default_mutators, semantic_mutators,
+    lexicon_synonyms, wordnet_synonyms,
+)
 from .oracle import ValidityOracle, FunctionOracle, always_valid
 from .evasion import EvasionFuzzer, EvasionResult
 from .mapping import BlindSpotMapper, BlindSpotReport
@@ -27,7 +30,8 @@ __all__ = [
     # Stage 2: attribution
     "Span", "tokenize", "Attribution", "TokenSalience", "attribute",
     # Stage 3: mutation + oracle
-    "default_mutators", "Mutator", "ValidityOracle", "FunctionOracle", "always_valid",
+    "default_mutators", "semantic_mutators", "lexicon_synonyms", "wordnet_synonyms",
+    "Mutator", "ValidityOracle", "FunctionOracle", "always_valid",
     # Stage 4: evasion
     "EvasionFuzzer", "EvasionResult",
     # Stage 5: blind-spot mapping

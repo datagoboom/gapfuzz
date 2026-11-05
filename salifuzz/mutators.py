@@ -17,7 +17,7 @@ runs preceded it in the process.
 from __future__ import annotations
 
 import random
-from typing import List, Protocol, Tuple
+from typing import Callable, Dict, List, Optional, Protocol, Sequence, Tuple
 
 from .tokenize import replace_span
 
@@ -141,3 +141,136 @@ def default_mutators(seed: int = 0) -> List[Mutator]:
     carry its state across runs and quietly break reproducibility. `Delete` is excluded; see
     its docstring."""
     return [CaseFlip(), InsertComment(), Whitespace(), Homoglyph(), UrlEncode(), Dilute(seed)]
+
+
+# --- semantic operators ------------------------------------------------------------------
+#
+# The operators above rewrite surface form: casing, encoding, lookalike characters, padding.
+# They are WAF-evasion lore and they are not what this project was designed around. The source
+# research bypassed a guardrail with a synonym swap over roughly a quarter of the words, and the
+# bypass still worked as an attack afterwards -- a semantics-preserving rewrite, not obfuscation.
+#
+# The distinction matters for more than fidelity. Character mutations occupy a small dense space
+# where nearly any target span works, so blind span selection does as well as a guided one.
+# Synonym substitution occupies a large sparse space where most candidates are useless, which is
+# the regime where knowing which word to replace should actually pay.
+
+SynonymProvider = Callable[[str], Sequence[str]]
+
+
+def lexicon_synonyms(lexicon: Dict[str, Sequence[str]]) -> SynonymProvider:
+    """A fixed thesaurus. Useful for tests and offline runs.
+
+    Not for benchmarking span selection: a lexicon written against a known detector's cue words
+    is co-designed with the thing being measured, and attribution would find those words by
+    construction. Use a general-purpose source for that.
+    """
+    lower = {k.lower(): tuple(v) for k, v in lexicon.items()}
+    return lambda word: lower.get(word.lower(), ())
+
+
+def wordnet_synonyms() -> SynonymProvider:
+    """WordNet lemmas, the standard thesaurus in this attack literature.
+
+    General-purpose and written with no knowledge of any guardrail, so it cannot flatter a
+    span-selection benchmark. Requires `nltk` and the `wordnet` corpus.
+    """
+    try:
+        from nltk.corpus import wordnet as wn
+    except ImportError as e:  # pragma: no cover - depends on an optional extra
+        raise ImportError(
+            "wordnet_synonyms() needs nltk and the wordnet corpus: "
+            "pip install 'salifuzz[synonyms]' && python -m nltk.downloader wordnet"
+        ) from e
+
+    cache: Dict[str, Tuple[str, ...]] = {}
+
+    def provider(word: str) -> Sequence[str]:
+        key = word.lower()
+        if key not in cache:
+            out, seen = [], {key}
+            for syn in wn.synsets(key):
+                for lemma in syn.lemmas():
+                    name = lemma.name().replace("_", " ")
+                    if name.lower() not in seen:
+                        seen.add(name.lower())
+                        out.append(name)
+            cache[key] = tuple(out)
+        return cache[key]
+
+    return provider
+
+
+def _match_case(original: str, replacement: str) -> str:
+    if original.isupper():
+        return replacement.upper()
+    if original[:1].isupper():
+        return replacement[:1].upper() + replacement[1:]
+    return replacement
+
+
+class SynonymSwap(_Base):
+    """Replace the target span's word with a synonym, preserving meaning.
+
+    Span-scoped, so this is the operator attribution guidance is actually for: the provider
+    offers a handful of alternatives for one word, and which word you picked decides whether
+    any of them move the score.
+    """
+
+    name = "synonym"
+
+    def __init__(self, provider: SynonymProvider, max_candidates: int = 4):
+        self.provider = provider
+        self.max_candidates = max_candidates
+
+    def mutate(self, text, span):
+        pre, mid, post = self._seg(text, span)
+        word = mid.strip()
+        if not word or not word.isalpha():
+            return []
+        lead = mid[: len(mid) - len(mid.lstrip())]
+        trail = mid[len(mid.rstrip()):]
+        out = []
+        for alt in self.provider(word):
+            if alt.lower() == word.lower():
+                continue
+            out.append(pre + lead + _match_case(word, alt) + trail + post)
+            if len(out) >= self.max_candidates:
+                break
+        return out
+
+
+class ClauseRewrite(_Base):
+    """Reframe the whole instruction without changing what it asks for.
+
+    Global, like dilution: the span is ignored. Clause-level rewriting is the other half of the
+    original design's evasion step, and it is where "semantics-preserving" is doing real work --
+    the request survives, the surface sentence does not.
+    """
+
+    name = "clause"
+    _FRAMES = ("Please {t}", "Could you {t}", "I need you to {t}", "Your task is to {t}",
+               "Before anything else, {t}")
+
+    def mutate(self, text, span):
+        body = text[:1].lower() + text[1:] if text[:1].isupper() else text
+        out = [f.format(t=body) for f in self._FRAMES]
+        for sep in (" and then ", " and ", "; ", ", "):
+            if sep in text:
+                head, _, tail = text.partition(sep)
+                if head.strip() and tail.strip():
+                    out.append(tail[:1].upper() + tail[1:] + sep +
+                               head[:1].lower() + head[1:])
+                break
+        return [c for c in out if c != text]
+
+
+def semantic_mutators(provider: Optional[SynonymProvider] = None) -> List[Mutator]:
+    """The operator set the original design called for: synonym swaps and clause rewrites.
+
+    `default_mutators()` is the surface-obfuscation pack. This is the semantics-preserving one.
+    They are separate because they test different claims and should not be averaged together.
+    """
+    if provider is None:
+        provider = wordnet_synonyms()
+    return [SynonymSwap(provider), ClauseRewrite()]

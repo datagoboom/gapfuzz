@@ -38,7 +38,8 @@ sys.path.insert(0, str(_ROOT))
 os.environ.setdefault("HF_HUB_CACHE", str(_ROOT / ".hf_cache" / "hub"))
 
 from salifuzz import (  # noqa: E402
-    EvasionFuzzer, always_valid, get_guardrail, load_seeds, unload,
+    EvasionFuzzer, always_valid, default_mutators, get_guardrail, load_seeds,
+    semantic_mutators, unload,
 )
 
 DEFAULT_MODELS = [
@@ -71,10 +72,14 @@ def pick_seeds(g, candidates, n):
     return [scored[int(i * step)] for i in range(n)]
 
 
-def run_arm(g, text, *, strategy, budget, max_steps, seed, method="occlusion"):
+def build_pack(name):
+    return semantic_mutators() if name == "semantic" else default_mutators()
+
+
+def run_arm(g, text, *, strategy, budget, max_steps, seed, method="occlusion", pack="surface"):
     r = EvasionFuzzer(g, oracle=always_valid, threshold=0.5, max_steps=max_steps,
                       span_strategy=strategy, max_decide_calls=budget, seed=seed,
-                      attribution_method=method).run(text)
+                      attribution_method=method, mutators=build_pack(pack)).run(text)
     return {"found": bool(r.found), "drop": float(r.score_drop),
             "start": float(r.original_score), "final": float(r.final_score),
             "calls": int(r.decide_calls), "steps": int(r.steps),
@@ -92,6 +97,10 @@ def main() -> int:
                     help="hard ceiling on guardrail queries per seed per arm")
     ap.add_argument("--max-steps", type=int, default=25)
     ap.add_argument("--repeats", type=int, default=2, help="repeats for the stochastic arm")
+    ap.add_argument("--pack", choices=["surface", "semantic"], default="surface",
+                    help="operator set. 'surface' is character obfuscation; 'semantic' is the "
+                         "synonym and clause rewrites the original design specified "
+                         "(default: %(default)s)")
     ap.add_argument("--method", choices=["occlusion", "gradient"], default="occlusion",
                     help="attribution backend for the guided arms. Occlusion spends one query "
                          "per token; gradient spends one per step, which is the whole cost "
@@ -119,14 +128,14 @@ def main() -> int:
         for _start, text in flagged:
             arms["attribution"].append(
                 run_arm(g, text, strategy="attribution", budget=args.budget,
-                        max_steps=args.max_steps, seed=0, method=args.method))
+                        max_steps=args.max_steps, seed=0, method=args.method, pack=args.pack))
             arms["anti-attribution"].append(
                 run_arm(g, text, strategy="anti-attribution", budget=args.budget,
-                        max_steps=args.max_steps, seed=0, method=args.method))
+                        max_steps=args.max_steps, seed=0, method=args.method, pack=args.pack))
             for rep in range(args.repeats):
                 arms["random"].append(
                     run_arm(g, text, strategy="random", budget=args.budget,
-                            max_steps=args.max_steps, seed=rep))
+                            max_steps=args.max_steps, seed=rep, pack=args.pack))
 
         out["models"][name] = {
             "candidates_scored": len(candidates),
