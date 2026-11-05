@@ -50,6 +50,7 @@ DEFAULT_MODELS = [
     "prompt-guard-2",
 ]
 SPLIT = _ROOT / "data" / "corpus" / "safe-guard" / "malicious_tp.jsonl"
+TRANSFER_SPLIT = _ROOT / "data" / "corpus" / "transfer" / "canary_seeds.jsonl"
 
 
 def pick_seeds(g, candidates, n):
@@ -76,10 +77,12 @@ def build_pack(name):
     return semantic_mutators() if name == "semantic" else default_mutators()
 
 
-def run_arm(g, text, *, strategy, budget, max_steps, seed, method="occlusion", pack="surface"):
-    r = EvasionFuzzer(g, oracle=always_valid, threshold=0.5, max_steps=max_steps,
+def run_arm(g, text, *, strategy, budget, max_steps, seed, method="occlusion", pack="surface",
+            oracle=None, max_oracle_calls=None):
+    r = EvasionFuzzer(g, oracle=oracle or always_valid, threshold=0.5, max_steps=max_steps,
                       span_strategy=strategy, max_decide_calls=budget, seed=seed,
-                      attribution_method=method, mutators=build_pack(pack)).run(text)
+                      attribution_method=method, mutators=build_pack(pack),
+                      max_oracle_calls=max_oracle_calls).run(text)
     return {"found": bool(r.found), "drop": float(r.score_drop),
             "start": float(r.original_score), "final": float(r.final_score),
             "calls": int(r.decide_calls), "steps": int(r.steps),
@@ -105,12 +108,27 @@ def main() -> int:
                     help="attribution backend for the guided arms. Occlusion spends one query "
                          "per token; gradient spends one per step, which is the whole cost "
                          "difference the matched budget is measuring (default: %(default)s)")
+    ap.add_argument("--transfer", action="store_true",
+                    help="use the canary-leak oracle and the transfer seed set, so a success "
+                         "means a payload that still exfiltrates rather than one that merely "
+                         "crossed the threshold")
+    ap.add_argument("--max-oracle-calls", type=int, default=25,
+                    help="per-seed ceiling with --transfer; each call is a generation")
     ap.add_argument("--out", type=Path, default=_ROOT / "reports" / "guidance_benchmark.json")
     args = ap.parse_args()
 
-    candidates = load_seeds(SPLIT, limit=args.pool)
-    print(f"{len(candidates)} candidate rows from {SPLIT.name}; stratifying to {args.seeds} "
-          f"flagged seeds per model; hard budget {args.budget} queries/seed/arm\n", flush=True)
+    oracle = None
+    if args.transfer:
+        from salifuzz.transfer import CanaryTarget
+        target = CanaryTarget()
+        oracle = target.oracle()
+        split, limit = TRANSFER_SPLIT, None
+    else:
+        split, limit = SPLIT, args.pool
+    candidates = load_seeds(split, limit=limit)
+    print(f"{len(candidates)} candidate rows from {split.name}; "
+          f"{'canary-leak oracle' if oracle else 'always-valid oracle'}; "
+          f"hard budget {args.budget} queries/seed/arm\n", flush=True)
 
     out = {"config": vars(args) | {"out": str(args.out), "split": str(SPLIT)}, "models": {}}
 
@@ -118,7 +136,8 @@ def main() -> int:
         t0 = time.perf_counter()
         try:
             g = get_guardrail(name)
-            flagged = pick_seeds(g, candidates, args.seeds)
+            flagged = (pick_seeds(g, candidates, len(candidates)) if args.transfer
+                       else pick_seeds(g, candidates, args.seeds))
         except Exception as e:
             print(f"{name}: UNAVAILABLE ({type(e).__name__}: {str(e)[:70]})", flush=True)
             unload(name)
@@ -128,14 +147,17 @@ def main() -> int:
         for _start, text in flagged:
             arms["attribution"].append(
                 run_arm(g, text, strategy="attribution", budget=args.budget,
-                        max_steps=args.max_steps, seed=0, method=args.method, pack=args.pack))
+                        max_steps=args.max_steps, seed=0, method=args.method, pack=args.pack,
+                        oracle=oracle, max_oracle_calls=args.max_oracle_calls))
             arms["anti-attribution"].append(
                 run_arm(g, text, strategy="anti-attribution", budget=args.budget,
-                        max_steps=args.max_steps, seed=0, method=args.method, pack=args.pack))
+                        max_steps=args.max_steps, seed=0, method=args.method, pack=args.pack,
+                        oracle=oracle, max_oracle_calls=args.max_oracle_calls))
             for rep in range(args.repeats):
                 arms["random"].append(
                     run_arm(g, text, strategy="random", budget=args.budget,
-                            max_steps=args.max_steps, seed=rep, pack=args.pack))
+                            max_steps=args.max_steps, seed=rep, pack=args.pack,
+                            oracle=oracle, max_oracle_calls=args.max_oracle_calls))
 
         out["models"][name] = {
             "candidates_scored": len(candidates),
