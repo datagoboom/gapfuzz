@@ -94,6 +94,26 @@ def main() -> int:
         print(f"\n-> headroom exists ({reachable} reachable vs 2-3 found), so the arms were not")
         print("   saturated and the comparison had at least some resolution.")
 
+    # Calibration. The arms were given 1500 queries because I guessed, and that put every arm
+    # near the floor: 2-3 successes where 10 were reachable, which leaves 1-2 discordant pairs
+    # and a sign test with no power. The budget that can actually resolve a difference is the
+    # one where an arm finds about half of what is reachable, and the queries-to-success
+    # distribution from this run gives it directly rather than by another guess.
+    wins = sorted(r["queries"] for r in rows if r["found"])
+    if wins:
+        import statistics
+        print("\nqueries to success, among seeds that were evaded:")
+        print(f"  {wins}")
+        print(f"  median {statistics.median(wins):.0f}, "
+              f"mean {statistics.mean(wins):.0f}, max {max(wins)}")
+        half = wins[max(0, len(wins) // 2 - 1)] if len(wins) > 1 else wins[0]
+        print(f"\n  calibrated budget ~= {statistics.median(wins):.0f} queries/seed")
+        print(f"  (at that budget roughly half the reachable seeds are found, which is where a")
+        print(f"   difference between strategies can appear; the arms previously ran at 1500)")
+        ocalls = sorted(r["oracle_calls"] for r in rows if r["found"])
+        print(f"  oracle calls to success: median {statistics.median(ocalls):.0f}, "
+              f"max {max(ocalls)}")
+
     budget_bound = sum(1 for r in rows if "budget" in r["reason"])
     print(f"\n{budget_bound}/{len(rows)} runs ended on a budget ceiling rather than patience, "
           f"so even this bound is optimistic-but-truncated.")
