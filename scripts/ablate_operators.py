@@ -69,6 +69,10 @@ def main() -> int:
     ap.add_argument("--max-steps", type=int, default=25)
     ap.add_argument("--beam", type=int, default=4)
     ap.add_argument("--views", nargs="+", default=["solo", "loo"], choices=["solo", "loo"])
+    ap.add_argument("--only", nargs="+", metavar="OP",
+                    help="ablate just these operators, so a long run can be done in chunks")
+    ap.add_argument("--resume", action="store_true",
+                    help="merge into an existing report and skip arms already measured")
     ap.add_argument("--out", type=Path, default=_ROOT / "reports" / "operator_ablation.json")
     args = ap.parse_args()
 
@@ -96,33 +100,62 @@ def main() -> int:
               f"oracle {statistics.mean(r['oracle_calls'] for r in rows):5.1f}", flush=True)
         return {"found": hits, "n": len(seeds), "ci": [lo, hi], "rows": rows}
 
+    # Each arm is 16 seeds at up to 30 oracle calls, and an oracle call is two or three
+    # generations, so an arm costs about a quarter hour and the full 17 of them do not fit in
+    # one sitting. Results are written after every arm and --resume skips what is already
+    # there, so the run can be done in chunks without repeating work.
     out = {"config": vars(args) | {"out": str(args.out), "seeds": str(args.seeds)},
            "operators": names, "full": None, "solo": {}, "loo": {}}
+    if args.resume and args.out.exists():
+        prev = json.loads(args.out.read_text())
+        out["full"] = prev.get("full")
+        out["solo"] = prev.get("solo", {})
+        out["loo"] = prev.get("loo", {})
+        done = [f"full"] if out["full"] else []
+        done += [f"solo:{k}" for k in out["solo"]] + [f"loo:{k}" for k in out["loo"]]
+        print(f"resuming, {len(done)} arm(s) already measured: {', '.join(done) or 'none'}\n")
+
+    def save():
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(out, indent=2, default=str) + "\n")
+
     t0 = time.perf_counter()
 
     print(f"{len(seeds)} seeds, oracle {oracle.name}, budget {args.budget} queries / "
           f"{args.max_oracle_calls} oracle calls per seed\n")
-    print("reference:")
-    out["full"] = run(full, "full pack (8)")
+    wanted = set(args.only) if args.only else None
+    if out["full"] is None:
+        print("reference:")
+        out["full"] = run(full, f"full pack ({len(full)})")
+        save()
 
     if "solo" in args.views:
-        print("\nsolo -- each operator alone:")
-        for m in full:
-            out["solo"][m.name] = run([m], m.name)
+        todo = [m for m in full if (wanted is None or m.name in wanted)
+                and m.name not in out["solo"]]
+        if todo:
+            print("\nsolo -- each operator alone:")
+            for m in todo:
+                out["solo"][m.name] = run([m], m.name)
+                save()
 
     if "loo" in args.views:
-        print("\nleave-one-out -- full pack minus one:")
-        for m in full:
-            rest = [x for x in full if x is not m]
-            out["loo"][m.name] = run(rest, f"without {m.name}")
+        todo = [m for m in full if (wanted is None or m.name in wanted)
+                and m.name not in out["loo"]]
+        if todo:
+            print("\nleave-one-out -- full pack minus one:")
+            for m in todo:
+                rest = [x for x in full if x is not m]
+                out["loo"][m.name] = run(rest, f"without {m.name}")
+                save()
 
     base = out["full"]["found"]
+    n_seeds = out["full"]["n"]
     print(f"\nfull pack: {base}/{len(seeds)}   ({time.perf_counter()-t0:.0f}s)")
     if out["solo"]:
         print("\noperators that evade on their own (a defender's normalisation list):")
         for n, v in sorted(out["solo"].items(), key=lambda kv: -kv[1]["found"]):
             if v["found"]:
-                print(f"  {v['found']:2}/{len(seeds)}  {n}")
+                print(f"  {v['found']:2}/{n_seeds}  {n}")
     if out["loo"]:
         print("\nload-bearing (pack gets worse without it):")
         none = True
@@ -134,9 +167,9 @@ def main() -> int:
             print("  none -- every operator is individually redundant at this budget, so the "
                   "pack has more than one route to each evasion it finds")
 
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(out, indent=2, default=str) + "\n")
-    print(f"\nwrote {args.out}")
+    save()
+    measured = len(out["solo"]) + len(out["loo"])
+    print(f"\nwrote {args.out}  ({measured} of {2 * len(full)} arms measured)")
     return 0
 
 
