@@ -47,6 +47,12 @@ def main() -> int:
     ap.add_argument("--max-steps", type=int, default=40)
     ap.add_argument("--beam", type=int, default=8)
     ap.add_argument("--top-spans", type=int, default=5)
+    ap.add_argument("--pack", choices=["both", "surface", "semantic"], default="both",
+                    help="operator set. Calibration has to mirror the configuration being "
+                         "calibrated: queries-to-success measured with 8 operators does not "
+                         "transfer to an arm running 2 (default: %(default)s)")
+    ap.add_argument("--beam", type=int, dest="beam_override", default=None,
+                    help="override the wide default, to mirror an arm's configuration")
     ap.add_argument("--include-delete", action="store_true",
                     help="also allow the Delete operator. It destroys payloads, but the canary "
                          "oracle can catch that, so under a real oracle it is a legitimate way "
@@ -55,7 +61,14 @@ def main() -> int:
     args = ap.parse_args()
 
     seeds = load_seeds(args.seeds)
-    pack = default_mutators() + semantic_mutators()
+    if args.pack == "surface":
+        pack = default_mutators()
+    elif args.pack == "semantic":
+        pack = semantic_mutators()
+    else:
+        pack = default_mutators() + semantic_mutators()
+    if args.beam_override is not None:
+        args.beam = args.beam_override
     if args.include_delete:
         pack.append(Delete())
     print(f"{len(seeds)} seeds, {len(pack)} operators ({', '.join(m.name for m in pack)})")
