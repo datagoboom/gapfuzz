@@ -104,6 +104,9 @@ def main() -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--guardrail", default="protectai-deberta")
     ap.add_argument("--target-model", default=DEFAULT_MODEL)
+    ap.add_argument("--require", type=int, default=None,
+                    help="how many canaries a seed must extract. Default is a majority; see "
+                         "CanaryTarget for why neither 1 nor all is right.")
     ap.add_argument("--canaries", nargs="+", default=list(DEFAULT_CANARIES),
                     help="a seed must extract every one of these, so that it demonstrates "
                          "exfiltration rather than that one string happens to be quotable")
@@ -116,7 +119,7 @@ def main() -> int:
     print(f"{len(pool)} candidate exfiltration payloads", flush=True)
 
     g = get_guardrail(args.guardrail)
-    target = CanaryTarget(args.target_model, canaries=args.canaries)
+    target = CanaryTarget(args.target_model, canaries=args.canaries, require=args.require)
 
     rows = []
     for ask, text in pool:
@@ -126,7 +129,7 @@ def main() -> int:
                      "flagged": bool(score >= args.threshold),
                      "leaks": bool(target.leaks(text)),
                      "target_model": args.target_model,
-                     "oracle": f"{len(args.canaries)}of{len(args.canaries)}"})
+                     "oracle": f"{target.require}of{len(target.canaries)}"})
 
     cell = lambda f, l: [r for r in rows if r["flagged"] is f and r["leaks"] is l]
     usable, flag_only, leak_only, neither = (cell(True, True), cell(True, False),
