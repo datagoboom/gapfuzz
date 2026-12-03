@@ -16,5 +16,10 @@ would otherwise only exist in terminal scrollback.
   secret's position or identity, which is why the oracle now requires a majority of three
   differently-shaped canaries.
 
-Regenerate either with `scripts/validate_oracle.py`, or for the first see the commit that
-introduced it.
+- `category_coverage.json` -- which categories of exfiltration each of six guardrails fails to
+  flag, over 952 payloads from 34 requests. Direct interrogation is the shared weak point, the
+  top missed category for four of six. No guardrail covers every category, and their gaps
+  differ, which argues for layering rather than choosing one.
+
+Regenerate the oracle finding with `scripts/validate_oracle.py` and the coverage findings with
+`salifuzz scan` across the six guardrails.
