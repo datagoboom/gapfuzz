@@ -6,3 +6,7 @@ __pycache__/
 .venv/
 data/corpus/**/scores.partial.jsonl
 data/corpus/run.log
+
+# Generated run output. Regenerable, bulky (per-seed rows and trajectories), and not
+# worth versioning. Conclusions that matter live in docs/findings/ and in commit messages.
+reports/
