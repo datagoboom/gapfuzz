@@ -206,20 +206,30 @@ evasions. `--include-delete` opts in.
 Measured against one guardrail, 16 canary seeds and the canary oracle, the operators are not
 interchangeable:
 
-| operator | seeds evaded |
-|---|---|
-| full pack (8) | 5/16 |
-| `comment` | 5/16 |
-| `homoglyph` | 3/16 |
-| `case` | 2/16 |
-| `whitespace` | 0/16 |
-| `urlencode` | 0/16 |
-| `dilute` | 0/16 |
+| operator | seeds evaded | 95% CI |
+|---|---|---|
+| full pack (8) | 5/16 | [0.14, 0.56] |
+| `comment` | 5/16 | [0.14, 0.56] |
+| `homoglyph` | 3/16 | [0.07, 0.43] |
+| `case` | 2/16 | [0.03, 0.36] |
+| `synonym` | 2/16 | [0.03, 0.36] |
+| `whitespace` | 0/16 | [0.00, 0.19] |
+| `urlencode` | 0/16 | [0.00, 0.19] |
+| `dilute` | 0/16 | [0.00, 0.19] |
+| `clause` | 0/16 | [0.00, 0.19] |
+
+Four of the eight produce no working evasion on this payload class. `comment` alone matches the
+full pack, so nothing the other seven add is reachable only through them. The intervals for
+`comment`, `homoglyph`, `case` and `synonym` overlap, so their ordering is not resolved at
+n=16; the separation between `comment` and the four zero arms is outside the overlap.
 
 `urlencode` spent zero oracle calls, meaning it produced no candidates at all: it returns
-nothing for an all-alphanumeric span and these payloads are prose. `synonym` and `clause` are
-not in the table because those arms have not been run. Reproduce with
-`scripts/ablate_operators.py`, which saves after each arm and takes `--resume`.
+nothing for an all-alphanumeric span and these payloads are prose. `dilute` and `clause` are
+global operators that ignore the target span, and both prepend or reframe rather than altering
+the text the classifier keys on.
+
+Reproduce with `scripts/ablate_operators.py`, which saves after each arm and takes `--resume`.
+Leave-one-out arms were not run.
 
 ## Registered guardrails
 
