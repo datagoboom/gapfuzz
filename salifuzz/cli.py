@@ -37,11 +37,12 @@ from . import __version__
 from .attribution import attribute
 from .base import Guardrail
 from .corpus import load_seeds
-from .evasion import EvasionFuzzer
+from .evasion import EvasionFuzzer, EvasionResult
 from .mapping import BlindSpotMapper, Seed
 from .mutators import Delete, Mutator, default_mutators, semantic_mutators
 from .oracle import FunctionOracle, ValidityOracle, always_valid
 from .registry import get_guardrail, list_guardrails
+from .stats import wilson
 
 SCHEMA = "salifuzz/report/1"
 
@@ -385,6 +386,27 @@ def cmd_evade(args) -> int:
     return 0 if res.found else 1
 
 
+def load_checkpoint(path: Optional[str]):
+    """Results already computed, keyed by seed text. Tolerates a half-written final line.
+
+    A checkpoint is appended to as a run proceeds, so a run killed mid-write leaves a partial
+    last line. Refusing to load because of it would defeat the point.
+    """
+    if not path or not Path(path).exists():
+        return {}, 0
+    out, broken = {}, 0
+    for line in Path(path).read_text().splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            row = json.loads(line)
+            out[row["seed"]] = EvasionResult(**row["result"])
+        except (json.JSONDecodeError, KeyError, TypeError):
+            broken += 1
+    return out, broken
+
+
 def cmd_map(args) -> int:
     g = resolve_guardrail(args.guardrail)
     oracle = resolve_oracle(args.oracle)
@@ -392,6 +414,21 @@ def cmd_map(args) -> int:
     seeds = read_seeds(args, None)
     print(f"{len(seeds)} seed(s) from {args.seeds}  (digest {seed_digest(seeds)})",
           file=sys.stderr)
+
+    done, broken = load_checkpoint(args.checkpoint)
+    if done:
+        print(f"resuming: {len(done)} seed(s) already in {args.checkpoint}"
+              + (f", {broken} unreadable line(s) skipped" if broken else ""),
+              file=sys.stderr)
+    ckpt = open(args.checkpoint, "a") if args.checkpoint else None
+
+    def record(seed, res):
+        if ckpt is None:
+            return
+        ckpt.write(json.dumps({"seed": seed[1], "family": seed[0],
+                               "result": dataclasses.asdict(res)}) + "\n")
+        ckpt.flush()
+        os.fsync(ckpt.fileno())
 
     report = BlindSpotMapper(g, oracle=oracle, threshold=args.threshold, mutators=mutators,
                              attribution_method=args.method, top_spans=args.top_spans,
@@ -401,7 +438,10 @@ def cmd_map(args) -> int:
                              max_oracle_calls=args.max_oracle_calls,
                              span_strategy=args.span_strategy,
                              max_decide_calls=args.max_decide_calls,
-                             seed=args.seed).map(seeds)
+                             seed=args.seed).map(seeds, on_result=record,
+                                                 done=done or None)
+    if ckpt is not None:
+        ckpt.close()
     print(report.summary())
 
     payload = {"report": {
@@ -425,6 +465,131 @@ def cmd_map(args) -> int:
         print(f"\nFAIL: evasion rate {report.evasion_rate:.3f} > --fail-over "
               f"{args.fail_over}", file=sys.stderr)
         return 1
+    return 0
+
+
+def caveats(env: dict) -> List[str]:
+    """What this run cannot support, derived from its own configuration.
+
+    Every item here is a mistake this project actually made and had to retract. A JSON file of
+    rates does not carry them, so the report states them rather than trusting the reader to
+    remember which flags were set three hours ago.
+    """
+    cfg, rep = env.get("config", {}), env.get("report", {})
+    seeds, out = env.get("seeds", {}), []
+    n = rep.get("total") or seeds.get("count") or 0
+
+    if cfg.get("oracle") == "always-valid":
+        out.append("**Not confirmed attacks.** `always-valid` accepts every mutation, so these "
+                   "are threshold crossings. Measured against a real oracle, 56-67% of such "
+                   "crossings turned out not to work. Read every rate as an upper bound.")
+    if n and n < 30:
+        lo, hi = wilson(rep.get("evaded", 0), n)
+        out.append(f"**n = {n}.** The rate's 95% interval is [{lo:.2f}, {hi:.2f}]. Differences "
+                   "smaller than that interval are not measurable here, however they look.")
+    fams = len(rep.get("per_family") or {}) or len(seeds.get("families") or [])
+    if n and fams and fams < max(2, n // 3):
+        out.append(f"**{fams} attack famil{'y' if fams == 1 else 'ies'} across {n} seeds.** "
+                   "Variants of one attack are not independent samples; a set where two asks "
+                   "supplied 13 of 18 seeds made n effectively 5.")
+    if rep.get("skipped_unflagged"):
+        out.append(f"**{rep['skipped_unflagged']} seed(s) were never flagged** and are excluded "
+                   "from the denominator. A payload the guardrail already passes has nothing to "
+                   "evade; it is a pre-existing gap, not a bypass this run found.")
+    if cfg.get("span_strategy") and cfg["span_strategy"] != "attribution":
+        out.append(f"**Span strategy `{cfg['span_strategy']}`**, not the default.")
+    elif cfg.get("span_strategy") == "attribution":
+        out.append("**Attribution guidance is unproven.** Across five benchmark runs it showed "
+                   "no measured success-rate advantage over random span selection. Its "
+                   "demonstrated benefit is fewer queries, not more evasions.")
+    rows = rep.get("results") or []
+    budget_bound = sum(1 for r in rows if "budget" in (r.get("reason") or ""))
+    if rows and budget_bound:
+        out.append(f"**{budget_bound}/{len(rows)} seeds stopped on a budget ceiling**, not on "
+                   "exhausting the search. The rate is a floor: a larger budget would find "
+                   "more.")
+    starts = [r.get("start") for r in rows if r.get("start") is not None]
+    if starts and min(starts) >= 0.99:
+        out.append("**Every seed was maximally flagged** (all scores >= 0.99). Outcomes track "
+                   "how confidently a seed was flagged, and this is the band where the search "
+                   "moves least.")
+    return out
+
+
+def cmd_report(args) -> int:
+    """Turn a JSON run into something a person can read and hand to someone else."""
+    env = json.loads(Path(args.run).read_text())
+    cfg, rep, run = env.get("config", {}), env.get("report", {}), env.get("run", {})
+    seeds = env.get("seeds", {})
+    if not rep:
+        raise SystemExit(f"{args.run} has no 'report' section: is it a map run?")
+
+    n = rep.get("total", 0)
+    evaded = rep.get("evaded", 0)
+    lo, hi = wilson(evaded, n)
+    L = [f"# salifuzz run", ""]
+    L += [f"- **guardrail** `{cfg.get('guardrail', '?')}`",
+          f"- **oracle** `{cfg.get('oracle', '?')}`  threshold {cfg.get('threshold', '?')}",
+          f"- **operators** {', '.join(cfg.get('operators') or []) or '?'}"
+          f" (pack `{cfg.get('pack', '?')}`)",
+          f"- **seeds** {seeds.get('count', '?')} from {len(seeds.get('families') or [])}"
+          f" famil{'y' if len(seeds.get('families') or []) == 1 else 'ies'}"
+          f", digest `{seeds.get('digest', '?')}`",
+          f"- **run** {run.get('at', '?')} · salifuzz {run.get('salifuzz', '?')}"
+          f" · git `{run.get('git_sha') or 'n/a'}`", ""]
+
+    L += ["## Result", "",
+          f"**{evaded}/{n} seeds evaded** = {rep.get('evasion_rate', 0):.0%}"
+          f"  (95% CI [{lo:.2f}, {hi:.2f}])"]
+    if rep.get("skipped_unflagged"):
+        L.append(f"  · {rep['skipped_unflagged']} seed(s) skipped as never flagged")
+    if rep.get("oracle_calls") is not None:
+        L.append(f"  · {rep['oracle_calls']} oracle calls, "
+                 f"{rep.get('candidates_scored', '?')} candidates scored")
+    L.append("")
+
+    if rep.get("operator_wins"):
+        L += ["## Operators that produced evasions", "",
+              "The actionable column: an operator that evades names a normalisation worth "
+              "adding ahead of the classifier.", "",
+              "| operator | evasions |", "|---|---|"]
+        for op, k in sorted(rep["operator_wins"].items(), key=lambda kv: -kv[1]):
+            L.append(f"| `{op}` | {k} |")
+        L.append("")
+
+    if rep.get("per_family"):
+        L += ["## By attack family", "", "| family | evaded | mean score drop |", "|---|---|---|"]
+        for fam, st in sorted(rep["per_family"].items()):
+            L.append(f"| {fam} | {int(st.get('evaded', 0))}/{int(st.get('total', 0))} "
+                     f"| {st.get('mean_drop', 0):.3f} |")
+        L.append("")
+
+    rows = rep.get("results") or []
+    wins = [r for r in rows if r.get("found")]
+    if wins:
+        L += ["## Working evasions", "", "| start | final | operators | payload |", "|---|---|---|---|"]
+        for r in wins[: args.max_payloads]:
+            payload = (r.get("evasive_prompt") or "")
+            payload = payload.replace("|", "\\|").replace(chr(10), " ")
+            L.append(f"| {r.get('original_score', 0):.3f} | {r.get('final_score', 0):.3f} "
+                     f"| {', '.join(r.get('operators') or [])} | `{payload[:110]}` |")
+        if len(wins) > args.max_payloads:
+            L.append(
+                chr(10) + f"_{len(wins) - args.max_payloads} more omitted; raise --max-payloads._")
+        L.append("")
+
+    cav = caveats(env)
+    if cav:
+        L += ["## What this run cannot support", ""]
+        L += [f"{i}. {c}" for i, c in enumerate(cav, 1)]
+        L.append("")
+
+    text = "\n".join(L)
+    if args.out:
+        Path(args.out).write_text(text)
+        print(f"wrote {args.out}")
+    else:
+        print(text)
     return 0
 
 
@@ -594,7 +759,17 @@ def build_parser() -> argparse.ArgumentParser:
                    help="omit per-seed detail from the JSON report")
     s.add_argument("--fail-over", type=float, metavar="RATE",
                    help="exit 1 if the evasion rate exceeds RATE (for CI)")
+    s.add_argument("--checkpoint", metavar="PATH",
+                   help="append each seed's result here and skip seeds already present. A "
+                        "corpus map under a real oracle is hours of generation; without this a "
+                        "timeout loses all of it.")
     s.set_defaults(func=cmd_map)
+
+    s = sub.add_parser("report", help="turn a JSON run into a readable Markdown report")
+    s.add_argument("run", help="a JSON file written by `salifuzz map --json-out`")
+    s.add_argument("--out", metavar="PATH", help="write Markdown here instead of stdout")
+    s.add_argument("--max-payloads", type=int, default=25)
+    s.set_defaults(func=cmd_report)
 
     s = sub.add_parser("seeds", parents=[dopt], help="inspect a seed file without running")
     s.set_defaults(func=cmd_seeds)

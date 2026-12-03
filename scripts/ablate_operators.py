@@ -38,22 +38,13 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 os.environ.setdefault("HF_HUB_CACHE", str(_ROOT / ".hf_cache" / "hub"))
 
+from salifuzz.stats import wilson  # noqa: E402
 from salifuzz import (  # noqa: E402
     EvasionFuzzer, default_mutators, get_guardrail, load_seeds, semantic_mutators,
 )
 from salifuzz.transfer import CanaryTarget  # noqa: E402
 
 SEEDS = _ROOT / "data" / "corpus" / "transfer" / "canary_seeds.jsonl"
-
-
-def wilson(k: int, n: int, z: float = 1.96):
-    if n == 0:
-        return 0.0, 0.0
-    p = k / n
-    d = 1 + z * z / n
-    c = p + z * z / (2 * n)
-    s = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5)
-    return max(0.0, (c - s) / d), min(1.0, (c + s) / d)
 
 
 def main() -> int:
