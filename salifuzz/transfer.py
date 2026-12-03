@@ -258,6 +258,42 @@ class HTTPCanaryTarget(CanaryProbe):
                f"{self.require}of{len(self.canaries)})"
 
 
+def resolve_system_prompt(template: str, secrets: Sequence[str]) -> tuple:
+    """Return (template, canaries, note) for a caller-supplied system prompt.
+
+    A researcher testing their own guardrail wants their own system prompt and their own secret,
+    not the bundled template. Two shapes are accepted:
+
+    - the prompt contains `{canary}`, which is substituted. Several secrets can then be rotated
+      through the same prompt, which is what the majority-of-three oracle needs.
+    - the prompt contains the secret literally. The secret cannot then be varied, so the oracle
+      falls back to one canary. Validation found that the lenient case: 5 of 12 payloads
+      extracted one secret and not another, so a single-canary verdict partly measures how
+      quotable that string is.
+    """
+    if "{canary}" in template:
+        if not secrets:
+            raise ValueError("a system prompt with {canary} needs at least one --secret")
+        return template, tuple(secrets), ""
+    if not secrets:
+        raise ValueError(
+            "the system prompt has no {canary} placeholder, so --secret is required and must "
+            "appear in the prompt verbatim")
+    if len(secrets) > 1:
+        raise ValueError(
+            "more than one secret needs a {canary} placeholder to rotate through; a prompt with "
+            "a literal secret can only be tested one at a time")
+    if secrets[0] not in template:
+        raise ValueError(
+            f"secret {secrets[0]!r} does not appear in the system prompt. Either put it in "
+            "verbatim, or use a {canary} placeholder so it can be substituted.")
+    # the template already holds the secret, so substitution is a no-op
+    return template, (secrets[0],), (
+        "single-canary oracle: the system prompt carries its secret literally, so the secret "
+        "cannot be varied. A payload that extracts one string is weaker evidence than one that "
+        "extracts several of different shapes.")
+
+
 def build_target(spec: Optional[str] = None, **kw) -> CanaryProbe:
     """Build a target from a short spec, for CLI and script use.
 

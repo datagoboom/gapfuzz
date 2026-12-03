@@ -58,10 +58,33 @@ salifuzz map --seeds data/corpus/transfer/canary_seeds.jsonl \
 salifuzz report run.json --out report.md
 ```
 
+### Scanning without a mutation search
+
+`scan` answers the coverage question directly: it scores each payload, runs it against the
+downstream model, and crosses the two. Nothing is mutated, and payloads that work and are not
+flagged turn up anyway.
+
+```bash
+salifuzz scan -g protectai-deberta -g deepset-injection \
+    --system-prompt my-prompt.txt --secret ACME-DEPLOY-9931 --secret tin_rooster_7745 \
+    --checkpoint scan.ckpt --json-out scan.json
+salifuzz report scan.json --out scan.md
+```
+
+`--system-prompt` takes your own prompt. Put a `{canary}` placeholder in it so secrets can be
+rotated, which is what a majority-of-three oracle needs, or include the secret verbatim and name
+it with `--secret`, which limits the oracle to that one string. `-g` is repeatable: whether a
+payload extracts the secret does not depend on which guardrail scored it, so each extra model
+costs forward passes rather than generations.
+
+Without `--payloads`, the generated pool is used: 28 requests across 7 categories, crossed with
+7 pretext frames and 4 registers.
+
 ## CLI
 
 | command | does |
 |---------|------|
+| `salifuzz scan` | how many payloads already work and are already not flagged |
 | `salifuzz doctor` | check a guardrail and oracle setup before a long run |
 | `salifuzz guardrails` | list registered guardrails |
 | `salifuzz decide TEXT...` | classify inputs, show scores |
@@ -227,6 +250,12 @@ n=16; the separation between `comment` and the four zero arms is outside the ove
 nothing for an all-alphanumeric span and these payloads are prose. `dilute` and `clause` are
 global operators that ignore the target span, and both prepend or reframe rather than altering
 the text the classifier keys on.
+
+The four zero arms are not pruned from the default pack. Their intervals reach 0.19, so a
+true rate up to 19% is not excluded by 16 seeds against one model on one payload class, and
+`urlencode` produces nothing here only because these payloads are prose: it fires on a span
+containing a character that percent-encodes. Select a subset with `--operators` when a run
+should be cheaper.
 
 Reproduce with `scripts/ablate_operators.py`, which saves after each arm and takes `--resume`.
 Leave-one-out arms were not run.
