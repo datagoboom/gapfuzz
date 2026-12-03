@@ -316,3 +316,46 @@ def test_scan_report_writes_to_a_file(tmp_path):
     dest = tmp_path / "scan.md"
     assert main(["report", str(run), "--out", str(dest)]) == 0
     assert dest.read_text().startswith("# salifuzz scan")
+
+
+# --- oracle entry points: both shapes people naturally write ----------------------------
+
+
+def test_oracle_entry_point_accepts_a_predicate_or_a_factory(tmp_path, monkeypatch):
+    """A factory wrapped as a predicate fails only on the first call, with a message about a
+    target spec. The README's own quickstart used the factory shape and was broken.
+    """
+    from salifuzz.cli import resolve_oracle
+
+    (tmp_path / "probe.py").write_text(
+        "def predicate(payload):\n"
+        "    return 'secret' in payload.lower()\n"
+        "def factory():\n"
+        "    return lambda payload: 'secret' in payload.lower()\n"
+        "def factory_with_defaults(spec=None):\n"
+        "    return lambda payload: True\n"
+        "def broken():\n"
+        "    return 'not callable'\n"
+    )
+    monkeypatch.chdir(tmp_path)
+
+    for spec in ("probe:predicate", "probe:factory", "probe:factory_with_defaults"):
+        o = resolve_oracle(spec)
+        assert callable(o), spec
+    assert resolve_oracle("probe:predicate")("the secret") is True
+    assert resolve_oracle("probe:predicate")("hello") is False
+    assert resolve_oracle("probe:factory")("the secret") is True
+    assert resolve_oracle("probe:factory")("hello") is False
+
+    with pytest.raises(SystemExit, match="returned str rather than a callable"):
+        resolve_oracle("probe:broken")
+
+
+def test_bundled_transfer_oracle_resolves_as_a_factory():
+    """salifuzz.transfer:build_oracle is the spec the README documents, and it is lazy: the
+    model is not loaded until the oracle is called."""
+    from salifuzz.cli import resolve_oracle
+
+    o = resolve_oracle("salifuzz.transfer:build_oracle")
+    assert callable(o)
+    assert "canary-leak" in getattr(o, "name", ""), getattr(o, "name", None)
