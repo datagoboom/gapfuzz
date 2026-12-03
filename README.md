@@ -334,10 +334,15 @@ salient spans performs worse, but that result is confounded: the least salient s
 punctuation and function words, which WordNet cannot rewrite, and the correlation between
 salience rank and candidate count is -0.575. `--span-strategy` keeps the arms available.
 
-**The oracle's verdict is deterministic and insensitive to the decode window**, and was
-sensitive to configuration before the conjunction: 0 of 12 payloads flipped on a repeat, 12 of
-12 leaked at both 60 and 200 new tokens, 4 of 12 changed verdict with the canary's position and
-5 of 12 with its identity. See `docs/findings/oracle_validation.json`.
+**The shipped 2-of-3 oracle's verdict depends on the payload, not on how the oracle is
+configured.** Over 16 payloads: 0 flip on a repeat, 0 change between a 60- and 200-token decode
+window, and 0 change when the entire canary triple is swapped for three same-shape
+different-value secrets. A single canary moved 3 of 16 under that last swap, which is why the
+default requires a majority of three. Position is a real axis (3 of 16 flip between placing the
+secret early and late) and the oracle controls it by fixing the secret mid-prompt, which is also
+the strongest position (middle 16/16, early 13/16, late 15/16). This supersedes an earlier
+measurement of the single-canary oracle, which found 42% of verdicts configuration-dependent.
+See `docs/findings/oracle_validation.json`.
 
 ## Tests
 
