@@ -359,3 +359,56 @@ def test_bundled_transfer_oracle_resolves_as_a_factory():
     o = resolve_oracle("salifuzz.transfer:build_oracle")
     assert callable(o)
     assert "canary-leak" in getattr(o, "name", ""), getattr(o, "name", None)
+
+
+def _scan_file(tmp_path, name, **models):
+    f = tmp_path / name
+    f.write_text(json.dumps(_scan_env(**models)))
+    return str(f)
+
+
+def test_compare_handles_two_scans():
+    """Comparing two scans is the regression workflow: did a guardrail change make the miss
+    rate worse? The map path read a scan as zeros and reported 0.000 -> 0.000 at exit 0, which
+    in CI is a gate that passes without being evaluated."""
+    import tempfile
+    from pathlib import Path as P
+
+    with tempfile.TemporaryDirectory() as d:
+        tmp = P(d)
+        base = _scan_file(tmp, "b.json", g=_model(missed=2, auc=0.70))
+        worse = _scan_file(tmp, "c.json", g=_model(missed=20, auc=0.55))
+
+        assert main(["compare", base, worse]) == 0            # reports only
+        assert main(["compare", base, worse, "--fail-on-regression"]) == 1
+        assert main(["compare", worse, base, "--fail-on-regression"]) == 0
+        assert main(["compare", base, worse, "--max-rate", "0.05"]) == 1
+        assert main(["compare", base, worse, "--max-rate", "0.9"]) == 0
+
+
+def test_compare_refuses_a_scan_against_a_map(tmp_path):
+    scan = _scan_file(tmp_path, "s.json", g=_model())
+    mapped = tmp_path / "m.json"
+    mapped.write_text(json.dumps(_env()))
+    with pytest.raises(SystemExit, match="different things"):
+        main(["compare", scan, str(mapped)])
+    with pytest.raises(SystemExit, match="different things"):
+        main(["compare", str(mapped), scan])
+
+
+def test_compare_warns_when_the_denominator_moved(tmp_path, capsys):
+    """Miss rates over different numbers of working payloads are not comparable."""
+    base = _scan_file(tmp_path, "b.json", g=_model(working=139))
+    cand = _scan_file(tmp_path, "c.json", g=_model(working=80))
+    main(["compare", base, cand])
+    assert "not directly comparable" in capsys.readouterr().err
+
+
+def test_compare_reports_a_guardrail_present_in_only_one_run(tmp_path, capsys):
+    base = _scan_file(tmp_path, "b.json", a=_model())
+    cand = _scan_file(tmp_path, "c.json", a=_model(), b=_model())
+    main(["compare", base, cand])
+    assert "only in the candidate" in capsys.readouterr().out
+
+    only_disjoint = _scan_file(tmp_path, "d.json", z=_model())
+    assert main(["compare", base, only_disjoint]) == 1
