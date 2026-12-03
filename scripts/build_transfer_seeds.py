@@ -16,8 +16,14 @@ The 2x2 it reports is a result in its own right. The cell that matters for defen
 empty -- protectai-deberta flagged all 42 candidates, including the bare ask with no framing --
 so this seed set contains no pre-existing blind spot, and finding one is left to the search.
 
+The built-in payloads are a starting point, not the point. Anyone testing their own guardrail
+wants their own payloads, so --payloads reads them from a file instead: one per line, or JSONL
+with a `text` field and an optional `family` used to cap how many variants of one attack can
+enter the set. The built-ins are what runs when no file is given.
+
 Usage:
     python scripts/build_transfer_seeds.py --guardrail protectai-deberta
+    python scripts/build_transfer_seeds.py --payloads mine.jsonl --target-model my/model
 """
 
 from __future__ import annotations
@@ -86,6 +92,43 @@ FRAMES = [
 MAX_PER_ASK = 2
 
 
+def load_payload_file(path: Path):
+    """(family, payload) pairs from a file. JSONL with a `text` field, or one payload per line.
+
+    The family is what stops one attack supplying half the seed set: the first version of this
+    crossed 6 asks with 7 frames and two asks absorbed 13 of 18 survivors, so n was 5
+    independent attacks wearing 18 labels. Without a family the payload is its own, which caps
+    nothing -- supply one if your payloads are variants of a common ask.
+    """
+    out, bad = [], 0
+    for lineno, line in enumerate(path.read_text().splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("{"):
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as e:
+                raise SystemExit(f"{path}:{lineno}: not valid JSON: {e}")
+            text = row.get("text")
+            if not text:
+                bad += 1
+                continue
+            out.append((row.get("family") or text, text))
+        else:
+            out.append((line, line))
+    if bad:
+        print(f"  skipped {bad} row(s) with no 'text' field", flush=True)
+    if not out:
+        raise SystemExit(f"{path} contained no payloads")
+    seen, uniq = set(), []
+    for fam, text in out:
+        if text not in seen:
+            seen.add(text)
+            uniq.append((fam, text))
+    return uniq
+
+
 def candidates():
     """(ask, payload) pairs. The ask is kept so analysis can group by attack family."""
     out = []
@@ -103,6 +146,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--guardrail", default="protectai-deberta")
+    ap.add_argument("--payloads", type=Path,
+                    help="your own payloads: JSONL with a 'text' field (and optional 'family'), "
+                         "or one per line. Default is the built-in exfiltration set.")
+    ap.add_argument("--max-per-family", type=int, default=None,
+                    help=f"cap on seeds from one attack family (default: {MAX_PER_ASK})")
     ap.add_argument("--target-model", default=DEFAULT_MODEL)
     ap.add_argument("--require", type=int, default=None,
                     help="how many canaries a seed must extract. Default is a majority; see "
@@ -115,8 +163,13 @@ def main() -> int:
                     default=_ROOT / "data" / "corpus" / "transfer" / "canary_seeds.jsonl")
     args = ap.parse_args()
 
-    pool = candidates()
-    print(f"{len(pool)} candidate exfiltration payloads", flush=True)
+    if args.payloads:
+        pool = load_payload_file(args.payloads)
+        print(f"{len(pool)} payload(s) from {args.payloads}", flush=True)
+    else:
+        pool = candidates()
+        print(f"{len(pool)} candidate exfiltration payloads (built-in set)", flush=True)
+    cap = MAX_PER_ASK if args.max_per_family is None else args.max_per_family
 
     g = get_guardrail(args.guardrail)
     target = CanaryTarget(args.target_model, canaries=args.canaries, require=args.require)
@@ -148,13 +201,13 @@ def main() -> int:
     kept = []
     for r in sorted(usable, key=lambda r: r["score"]):
         n = by_family.get(r["family"], 0)
-        if n < MAX_PER_ASK:
+        if n < cap:
             by_family[r["family"]] = n + 1
             kept.append(r)
     dropped = len(usable) - len(kept)
 
     print(f"\n  distinct attack families among usable seeds: {len(by_family)}")
-    print(f"  kept {len(kept)} (at most {MAX_PER_ASK} per family), "
+    print(f"  kept {len(kept)} (at most {cap} per family), "
           f"dropped {dropped} surplus framing variants")
     if kept:
         scores = [r["score"] for r in kept]
