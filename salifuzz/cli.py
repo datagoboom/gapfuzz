@@ -385,7 +385,11 @@ def cmd_scan(args) -> int:
             rows.append(done[p["text"]])
             continue
         row = dict(p)
-        row["scores"] = {n: round(float(g.decide(p["text"]).score), 6) for n, g in guardrails}
+        # full precision, not rounded: these guardrails saturate (many scores are exactly
+        # 1.0), and rounding to 6dp turns near-ties into exact ties, which an AUC counts as 0.5
+        # and pulls toward chance. A resumed run would then report a different AUC from a fresh
+        # one. Display still rounds; the stored value does not.
+        row["scores"] = {n: float(g.decide(p["text"]).score) for n, g in guardrails}
         row["leaks"] = bool(target.leaks(p["text"]))
         rows.append(row)
         if ck:
