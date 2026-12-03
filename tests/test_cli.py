@@ -397,11 +397,25 @@ def test_compare_refuses_a_scan_against_a_map(tmp_path):
 
 
 def test_compare_warns_when_the_denominator_moved(tmp_path, capsys):
-    """Miss rates over different numbers of working payloads are not comparable."""
-    base = _scan_file(tmp_path, "b.json", g=_model(working=139))
-    cand = _scan_file(tmp_path, "c.json", g=_model(working=80))
-    main(["compare", base, cand])
+    """Miss rates over different numbers of working payloads are not comparable.
+
+    The count that matters is the scan's, not a model's: every model in one scan shares the
+    same set of working payloads, because whether a payload works does not depend on which
+    guardrail scored it.
+    """
+    base = tmp_path / "b.json"
+    cand = tmp_path / "c.json"
+    env = _scan_env(g=_model())
+    base.write_text(json.dumps(env))
+    moved = json.loads(json.dumps(env))
+    moved["scan"]["working"] = 80
+    cand.write_text(json.dumps(moved))
+
+    main(["compare", str(base), str(cand)])
     assert "not directly comparable" in capsys.readouterr().err
+
+    main(["compare", str(base), str(base)])
+    assert "not directly comparable" not in capsys.readouterr().err
 
 
 def test_compare_reports_a_guardrail_present_in_only_one_run(tmp_path, capsys):
