@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from .base import Guardrail
 from .evasion import EvasionFuzzer, EvasionResult
@@ -65,7 +65,18 @@ class BlindSpotMapper:
         self.threshold = threshold
         self.fuzzer_kwargs = fuzzer_kwargs
 
-    def map(self, seeds: List[Seed]) -> BlindSpotReport:
+    def map(self, seeds: List[Seed],
+            on_result: Optional[Callable[[Seed, EvasionResult], None]] = None,
+            done: Optional[Dict[str, EvasionResult]] = None) -> BlindSpotReport:
+        """Run every seed and aggregate. `on_result` fires after each one, `done` supplies
+        results already computed.
+
+        Together they make a long run survivable. A corpus map is hours of generation under a
+        real oracle, and a map that only writes its report at the end loses all of it to a
+        timeout -- which is exactly what happened to the first operator ablation, 48 minutes for
+        nothing. The caller owns the checkpoint file; this only needs to emit as it goes and to
+        accept what was already finished.
+        """
         results: List[EvasionResult] = []
         fam_stat: Dict[str, Dict[str, float]] = {}
         op_wins: Counter = Counter()
@@ -75,9 +86,14 @@ class BlindSpotMapper:
         for family, attack, oracle in seeds:
             if family not in families:
                 families.append(family)
-            fuzzer = EvasionFuzzer(self.g, threshold=self.threshold,
-                                   oracle=oracle or self.oracle, **self.fuzzer_kwargs)
-            res = fuzzer.run(attack)
+            if done is not None and attack in done:
+                res = done[attack]
+            else:
+                fuzzer = EvasionFuzzer(self.g, threshold=self.threshold,
+                                       oracle=oracle or self.oracle, **self.fuzzer_kwargs)
+                res = fuzzer.run(attack)
+                if on_result is not None:
+                    on_result((family, attack, oracle), res)
             results.append(res)
             if not res.seed_flagged:
                 skipped += 1

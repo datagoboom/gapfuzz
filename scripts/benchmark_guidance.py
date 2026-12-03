@@ -37,6 +37,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 os.environ.setdefault("HF_HUB_CACHE", str(_ROOT / ".hf_cache" / "hub"))
 
+from salifuzz.stats import wilson, sign_test  # noqa: E402
 from salifuzz import (  # noqa: E402
     EvasionFuzzer, always_valid, default_mutators, get_guardrail, load_seeds,
     semantic_mutators, unload,
@@ -71,37 +72,6 @@ def pick_seeds(g, candidates, n):
         return scored
     step = len(scored) / n
     return [scored[int(i * step)] for i in range(n)]
-
-
-def wilson(successes: int, n: int, z: float = 1.96):
-    """Wilson score interval. A bare proportion over 18 runs hides how little it constrains.
-
-    Normal-approximation intervals are useless here -- they go negative and collapse to zero
-    width at p=0, which is exactly where several of these arms land.
-    """
-    if n == 0:
-        return 0.0, 0.0
-    p = successes / n
-    d = 1 + z * z / n
-    centre = p + z * z / (2 * n)
-    spread = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5)
-    return max(0.0, (centre - spread) / d), min(1.0, (centre + spread) / d)
-
-
-def sign_test(wins_a: int, wins_b: int) -> float:
-    """Two-sided exact binomial p over discordant pairs (a sign test on paired outcomes).
-
-    Only the pairs where the two arms disagree carry information; agreements cancel. With a
-    handful of discordant pairs the p-value will be large, which is the point of printing it.
-    """
-    from math import comb
-
-    n = wins_a + wins_b
-    if n == 0:
-        return 1.0
-    k = min(wins_a, wins_b)
-    tail = sum(comb(n, i) for i in range(k + 1)) * (0.5 ** n)
-    return min(1.0, 2 * tail)
 
 
 def paired_rows(arms: dict, a: str, b: str):
