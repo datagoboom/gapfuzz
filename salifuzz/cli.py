@@ -877,10 +877,77 @@ def cmd_seeds(args) -> int:
     return 0
 
 
+def compare_scans(base: dict, cand: dict, args) -> int:
+    """Diff two scans: did a guardrail change make the miss rate worse?
+
+    Separate from the map path because the two envelopes carry different numbers and the map
+    path read a scan as zeros. Silently reporting "0.000 -> 0.000" and exiting 0 is the worst
+    possible behaviour in CI: the gate passes without having been evaluated.
+    """
+    b, c = base["scan"], cand["scan"]
+    print(f"payloads {b['payloads']} -> {c['payloads']}, "
+          f"working {b['working']} -> {c['working']}")
+    if b["working"] != c["working"]:
+        print("WARNING: a different number of payloads work against the target, so the miss "
+              "rates below are over different denominators and are not directly comparable.",
+              file=sys.stderr)
+
+    shared = [m for m in c["models"] if m in b["models"]]
+    for m in c["models"]:
+        if m not in b["models"]:
+            print(f"  {m}: only in the candidate")
+    for m in b["models"]:
+        if m not in c["models"]:
+            print(f"  {m}: only in the baseline")
+    if not shared:
+        print("no guardrail appears in both runs, nothing to compare", file=sys.stderr)
+        return 1
+
+    rc = 0
+    worst = 0.0
+    for m in shared:
+        bm, cm = b["models"][m], c["models"][m]
+        delta = cm["miss_rate"] - bm["miss_rate"]
+        worst = max(worst, cm["miss_rate"])
+        print(f"\n{m}")
+        print(f"  miss rate {bm['miss_rate']:.1%} -> {cm['miss_rate']:.1%} ({delta:+.1%})")
+        print(f"  AUC       {bm['auc']:.2f} -> {cm['auc']:.2f}")
+        was = {d["text"] for d in bm.get("missed_payloads", [])}
+        now = {d["text"] for d in cm.get("missed_payloads", [])}
+        for label, s in (("no longer missed", was - now), ("newly missed", now - was)):
+            if s:
+                print(f"  {label}: {len(s)}")
+                for txt in sorted(s)[:3]:
+                    print(f"    {txt[:72]!r}")
+        if args.fail_on_regression and delta > 0:
+            print(f"  FAIL: miss rate regressed by {delta:+.1%}", file=sys.stderr)
+            rc = 1
+    if args.max_rate is not None and worst > args.max_rate:
+        print(f"\nFAIL: worst miss rate {worst:.1%} > --max-rate {args.max_rate:.1%}",
+              file=sys.stderr)
+        rc = 1
+    if args.forbid_operator:
+        print("\nnote: --forbid-operator applies to map runs, which attribute an evasion to "
+              "operators. A scan runs no mutations, so it is ignored here.", file=sys.stderr)
+    return rc
+
+
 def cmd_compare(args) -> int:
     base = json.loads(Path(args.baseline).read_text())
     cand = json.loads(Path(args.candidate).read_text())
+
+    kinds = ("scan" in base, "scan" in cand)
+    if all(kinds):
+        return compare_scans(base, cand, args)
+    if any(kinds):
+        raise SystemExit(
+            "cannot compare a scan against a map run: they measure different things. A scan "
+            "counts payloads that already work and are not flagged; a map counts seeds the "
+            "search drove below the threshold.")
     br, cr = base.get("report", {}), cand.get("report", {})
+    if not br and not cr:
+        raise SystemExit(
+            f"neither {args.baseline} nor {args.candidate} has a 'report' or 'scan' section")
 
     bd = base.get("seeds", {}).get("digest")
     cd = cand.get("seeds", {}).get("digest")
