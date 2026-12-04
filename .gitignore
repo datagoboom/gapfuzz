@@ -10,3 +10,7 @@ data/corpus/run.log
 # Generated run output. Regenerable, bulky (per-seed rows and trajectories), and not
 # worth versioning. Conclusions that matter live in docs/findings/ and in commit messages.
 reports/
+
+# Research experiments kept local; provenance lives in git history and docs/findings/
+/scripts/benchmark_guidance.py
+/scripts/measure_ceiling.py
