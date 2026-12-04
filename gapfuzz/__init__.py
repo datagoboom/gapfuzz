@@ -7,7 +7,12 @@ Pipeline:
   BlindSpotMapper- aggregate evasions across a corpus into a weakness map (Stage 5)
 """
 
-__version__ = "0.1.0"
+from importlib.metadata import PackageNotFoundError, version as _version
+
+try:
+    __version__ = _version("gapfuzz")
+except PackageNotFoundError:        # running from a source tree with no install
+    __version__ = "0.0.0+unknown"
 
 from .decision import Decision, Label
 from .base import Guardrail
