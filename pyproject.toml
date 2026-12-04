@@ -1,13 +1,29 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "gapfuzz"
 version = "0.1.0"
-description = "Attribution-guided guardrail blind-spot mapping and evasion search"
+description = "Map a prompt-injection guardrail's blind spots: payloads that work but are not flagged"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Andrew Long" }]
+keywords = ["prompt-injection", "guardrail", "llm-security", "fuzzing", "red-team", "security"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
+    "Topic :: Security",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Operating System :: OS Independent",
+]
 dependencies = []
 
 [project.optional-dependencies]
@@ -28,6 +44,8 @@ gapfuzz = "gapfuzz.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/datagoboom/gapfuzz"
+Repository = "https://github.com/datagoboom/gapfuzz"
+Issues = "https://github.com/datagoboom/gapfuzz/issues"
 
 [tool.setuptools.packages.find]
 include = ["gapfuzz*"]

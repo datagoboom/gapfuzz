@@ -30,3 +30,7 @@ reports/
 examples/**/results.json
 examples/**/current.json
 examples/**/baseline.json
+
+# Build artifacts
+dist/
+build/
