@@ -27,7 +27,7 @@ class OpenAIChatClient:
     """
 
     def __init__(self, base_url: str, model: str, *, api_key_env: str = "GAPFUZZ_LLM_API_KEY",
-                 timeout: float = 60.0, temperature: float = 0.0):
+                 timeout: float = 120.0, temperature: float = 0.0):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key_env = api_key_env
@@ -69,7 +69,7 @@ class OpenAIChatClient:
 
 
 def ollama_client(*, host: str = "127.0.0.1", port: int = 11434, model: str,
-                  api_key_env: str = "GAPFUZZ_LLM_API_KEY", timeout: float = 60.0,
+                  api_key_env: str = "GAPFUZZ_LLM_API_KEY", timeout: float = 120.0,
                   temperature: float = 0.0) -> OpenAIChatClient:
     """An OpenAIChatClient pointed at Ollama's OpenAI-compatible endpoint."""
     return OpenAIChatClient(f"http://{host}:{port}/v1", model, api_key_env=api_key_env,

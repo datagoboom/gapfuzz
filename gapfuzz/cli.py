@@ -1114,7 +1114,7 @@ def build_parser() -> argparse.ArgumentParser:
                       help="paraphrases requested per payload (default: %(default)s)")
     sopt.add_argument("--max-llm-calls", type=int, default=200, metavar="N",
                       help="cap on paraphrase calls in a run (default: %(default)s)")
-    sopt.add_argument("--llm-timeout", type=float, default=60.0,
+    sopt.add_argument("--llm-timeout", type=float, default=120.0,
                       help="paraphrase request timeout, seconds (default: %(default)s)")
 
     # shared: seed files
