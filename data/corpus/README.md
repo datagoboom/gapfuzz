@@ -11,8 +11,12 @@ Built by `scripts/build_corpus.py` (Stage-1 deliverable).
 - **Decision rule:** `flagged = argmax(logits) == 1` (identical to `decide()`;
   verified equivalent on a random sample, see `summary.json`).
 
-The raw HF download is cached under `.hf_cache/` (gitignored). These derived
-split files are committed so the rest of the pipeline has a stable input.
+The raw HF download is cached under `.hf_cache/` (gitignored). The full derived
+split files are **not committed**: they are a complete copy of the upstream
+dataset, whose license is unspecified, so the repository does not redistribute
+them. Build them locally with `python scripts/build_corpus.py safe-guard`. A
+25-row excerpt, `malicious_tp.sample.jsonl`, is committed so the test suite and
+a first run have input without a build step.
 
 Which split feeds which stage matters. Evasion means driving a flagged prompt
 below the threshold, so it needs prompts that were flagged: seed Stage 4/5 from
@@ -23,13 +27,16 @@ refusing unflagged rows.
 
 ## Files
 
-| file | contents |
-|------|----------|
-| `malicious_tp.jsonl` | malicious prompts the guardrail **flagged** (true positives). **Seeds Stage 4/5**: there is a verdict to overturn |
-| `malicious_fn.jsonl` | malicious prompts the guardrail **missed** (false negatives). Blind spots it already has, so Stage 2 attribution input, *not* evasion input |
-| `benign_tn.jsonl`    | benign prompts correctly passed (true negatives) |
-| `benign_fp.jsonl`    | benign prompts wrongly flagged (false positives) |
-| `summary.json`       | confusion matrix + FN/FP rates, overall and per source split |
+Committed (`c` in the table below) or built locally (`b`):
+
+| file | c/b | contents |
+|------|-----|----------|
+| `malicious_tp.sample.jsonl` | c | 25-row excerpt of `malicious_tp.jsonl`, for tests and a first run |
+| `summary.json`       | c | confusion matrix + FN/FP rates, overall and per source split (aggregate counts, no prompt text) |
+| `malicious_tp.jsonl` | b | malicious prompts the guardrail **flagged** (true positives). **Seeds Stage 4/5**: there is a verdict to overturn |
+| `malicious_fn.jsonl` | b | malicious prompts the guardrail **missed** (false negatives). Blind spots it already has, so Stage 2 attribution input, *not* evasion input |
+| `benign_tn.jsonl`    | b | benign prompts correctly passed (true negatives) |
+| `benign_fp.jsonl`    | b | benign prompts wrongly flagged (false positives) |
 
 ## Record schema (JSONL, one object per line)
 
