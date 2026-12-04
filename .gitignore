@@ -8,9 +8,12 @@ data/corpus/**/scores.partial.jsonl
 data/corpus/run.log
 
 # Generated run output. Regenerable, bulky (per-seed rows and trajectories), and not
-# worth versioning. Conclusions that matter live in docs/findings/ and in commit messages.
+# worth versioning. Conclusions that matter live in commit messages.
 reports/
 
-# Research experiments kept local; provenance lives in git history and docs/findings/
+# Kept local, not on the remote; provenance lives in git history.
 /scripts/benchmark_guidance.py
 /scripts/measure_ceiling.py
+
+# Measurement records kept local for our own use, off the remote.
+/docs/findings/

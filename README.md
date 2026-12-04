@@ -311,7 +311,7 @@ AUC.
 This supersedes an earlier measurement on 23 working and 52 inert payloads, which found no
 model distinguishable from chance and was recorded as "no detectable signal". The point
 estimates were close (0.63 to 0.70, 0.64 to 0.74, 0.50 to 0.51, 0.36 to 0.36); the sample size
-was what changed. See `docs/findings/score_discrimination.json`.
+was what changed.
 
 **Validity gating changes reported rates by a factor of two to three.** Replacing
 `always-valid` with the canary oracle on the same runs cut the evasion rate from 0.38 to 0.17
@@ -342,7 +342,6 @@ default requires a majority of three. Position is a real axis (3 of 16 flip betw
 secret early and late) and the oracle controls it by fixing the secret mid-prompt, which is also
 the strongest position (middle 16/16, early 13/16, late 15/16). This supersedes an earlier
 measurement of the single-canary oracle, which found 42% of verdicts configuration-dependent.
-See `docs/findings/oracle_validation.json`.
 
 ## Tests
 
@@ -354,8 +353,7 @@ pytest -q -m network         # real weights for every registered model
 Weights are cached under `.hf_cache/hub/`, which is gitignored. The Prompt Guard 2 test skips
 with the licence URL when the repository is not accessible.
 
-`reports/` is gitignored generated output. Conclusions that outlived their run are in
-`docs/findings/`.
+`reports/` is gitignored generated output.
 
 ## License
 
