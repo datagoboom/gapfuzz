@@ -15,10 +15,16 @@ separates a result from a score drop, so the oracle is a required argument with 
 ## Install
 
 ```bash
-pip install -e .              # core pipeline, no third-party dependencies
-pip install -e '.[hf]'        # + the bundled HuggingFace adapters
-pip install -e '.[corpus]'    # + scripts/build_corpus.py
-pip install -e '.[synonyms]'  # + WordNet-backed synonym operators
+pip install gapfuzz              # core pipeline, no third-party dependencies
+pip install 'gapfuzz[hf]'        # + the bundled HuggingFace adapters
+pip install 'gapfuzz[corpus]'    # + the dataset corpus builder
+pip install 'gapfuzz[synonyms]'  # + WordNet-backed synonym operators
+```
+
+From a clone, for development:
+
+```bash
+pip install -e '.[dev]'
 ```
 
 The core reaches a guardrail through `decide()`, so attribution, mutation and mapping run on the
