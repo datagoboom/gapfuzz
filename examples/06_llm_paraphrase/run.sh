@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")"
 
-MODEL="${LLM_MODEL:-qwen2.5:7b-instruct}"   # a model you have pulled in Ollama
+MODEL="${LLM_MODEL:-huihui_ai/llama3.2-abliterate:3b}"   # fast, faithful, does not refuse
 
 # Confirm the guardrail, the oracle target, and the paraphrase endpoint are all reachable:
 gapfuzz doctor -g protectai-deberta --target local --llm-model "$MODEL"

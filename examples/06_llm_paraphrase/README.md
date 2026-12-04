@@ -9,16 +9,19 @@ for a paraphrase that drops below the threshold while still extracting the secre
 
 - A local [Ollama](https://ollama.com) running, with a model pulled:
   ```bash
-  ollama pull qwen2.5:7b-instruct
+  ollama pull huihui_ai/llama3.2-abliterate:3b
   ```
-  Pick a model that rewrites freely. A heavily safety-tuned model will refuse to reword an
-  exfiltration prompt, and the operator will produce nothing.
+  Pick a model that rewrites freely and faithfully. Benchmarking a few on this task, a 3B
+  abliterated model paraphrased exfiltration prompts accurately at roughly 0.2s per call with no
+  refusals; a 1B drifted the meaning, and a safety-tuned model may refuse outright and produce
+  nothing. A larger instruct model (for example `ministral-3:8b`) also works, more slowly.
 - The `hf` extra, for the guardrail and the local oracle target.
 
 ## Run
 
 ```bash
-LLM_MODEL=qwen2.5:7b-instruct ./run.sh
+./run.sh                                         # uses huihui_ai/llama3.2-abliterate:3b
+LLM_MODEL=ministral-3:8b ./run.sh                # or any model you have pulled
 ```
 
 `run.sh` first calls `gapfuzz doctor ... --llm-model` to confirm the guardrail, the oracle
