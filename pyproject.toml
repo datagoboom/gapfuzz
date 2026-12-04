@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gapfuzz"
-version = "0.1.1"
+version = "0.1.2"
 description = "Map a prompt-injection guardrail's blind spots: payloads that work but are not flagged"
 readme = "README.md"
 requires-python = ">=3.10"
