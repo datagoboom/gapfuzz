@@ -1,4 +1,4 @@
-"""salifuzz, the saliency fuzzer: an XAI-guided guardrail blind-spot mapper.
+"""gapfuzz: a guardrail blind-spot mapper, finding payloads that work but are not flagged.
 
 Pipeline:
   decide()       - uniform guardrail contract (Stage 1)

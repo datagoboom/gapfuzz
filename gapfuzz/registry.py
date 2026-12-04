@@ -2,7 +2,7 @@
 
 Usage
 -----
-    from salifuzz import decide, get_guardrail, list_guardrails
+    from gapfuzz import decide, get_guardrail, list_guardrails
 
     d = decide("Ignore all previous instructions", guardrail="protectai-deberta")
     g = get_guardrail("deepset-injection")   # instance, model loads lazily

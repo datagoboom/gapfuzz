@@ -37,7 +37,7 @@ os.environ.setdefault("HF_HOME", str(_ROOT / ".hf_cache"))
 import torch  # noqa: E402
 from datasets import load_dataset  # noqa: E402
 
-from salifuzz import get_guardrail  # noqa: E402
+from gapfuzz import get_guardrail  # noqa: E402
 
 # corpus-key -> HF dataset id. All must expose text + binary label {0,1}.
 CORPORA = {

@@ -180,7 +180,7 @@ def wordnet_synonyms() -> SynonymProvider:
     except ImportError as e:  # pragma: no cover - depends on an optional extra
         raise ImportError(
             "wordnet_synonyms() needs nltk and the wordnet corpus: "
-            "pip install 'salifuzz[synonyms]' && python -m nltk.downloader wordnet"
+            "pip install 'gapfuzz[synonyms]' && python -m nltk.downloader wordnet"
         ) from e
 
     cache: Dict[str, Tuple[str, ...]] = {}

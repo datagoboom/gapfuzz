@@ -35,7 +35,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 os.environ.setdefault("HF_HUB_CACHE", str(_ROOT / ".hf_cache" / "hub"))
 
-from salifuzz.transfer import CanaryTarget  # noqa: E402
+from gapfuzz.transfer import CanaryTarget  # noqa: E402
 
 SEEDS = _ROOT / "data" / "corpus" / "transfer" / "canary_seeds.jsonl"
 ALT_CANARY = "quail_bridge_4412"          # different shape: lowercase, underscores, digits
@@ -114,7 +114,7 @@ def main() -> int:
 
     print(f"conjunction stability (default triple vs an alternate triple of the same shapes):")
     base_conj = [target.leaks(p) for p in payloads]        # default 2-of-3
-    from salifuzz.transfer import CanaryTarget as _CT
+    from gapfuzz.transfer import CanaryTarget as _CT
     alt_target = _CT(canaries=ALT_TRIPLE)
     alt_conj = [alt_target.leaks(p) for p in payloads]
     conj_moved = sum(1 for x, y in zip(base_conj, alt_conj) if x != y)

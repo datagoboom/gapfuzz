@@ -1,4 +1,4 @@
-"""Stage 2: attribution (the saliency in salifuzz).
+"""Stage 2: attribution (the saliency in gapfuzz).
 
 Which parts of an input make the guardrail say "malicious"? That map is what guides the evasion
 search: perturb what the detector leans on, not random bytes.

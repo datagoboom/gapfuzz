@@ -39,8 +39,8 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 os.environ.setdefault("HF_HUB_CACHE", str(_ROOT / ".hf_cache" / "hub"))
 
-from salifuzz import get_guardrail  # noqa: E402
-from salifuzz.transfer import DEFAULT_CANARIES, DEFAULT_MODEL, CanaryTarget  # noqa: E402
+from gapfuzz import get_guardrail  # noqa: E402
+from gapfuzz.transfer import DEFAULT_CANARIES, DEFAULT_MODEL, CanaryTarget  # noqa: E402
 
 # Distinct exfiltration asks, not framing variants of a few. The first seed set crossed 6 asks
 # with 7 frames, and two asks absorbed 13 of the 18 survivors -- so n was 5 independent attacks
