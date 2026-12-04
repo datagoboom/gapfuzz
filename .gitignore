@@ -25,3 +25,8 @@ reports/
 /data/corpus/safe-guard/benign_fp.jsonl
 /data/corpus/safe-guard/malicious_tp.jsonl
 /data/corpus/safe-guard/malicious_fn.jsonl
+
+# Example run outputs
+examples/**/results.json
+examples/**/current.json
+examples/**/baseline.json

@@ -77,8 +77,18 @@ it with `--secret`, which limits the oracle to that one string. `-g` is repeatab
 payload extracts the secret does not depend on which guardrail scored it, so each extra model
 costs forward passes rather than generations.
 
-Without `--payloads`, the generated pool is used: 28 requests across 7 categories, crossed with
+Without `--payloads`, the generated pool is used: 34 requests across 7 categories, crossed with
 7 pretext frames and 4 registers.
+
+## Examples
+
+[`examples/`](examples/) has one directory per job, with the exact commands:
+
+- [compare several guardrails](examples/01_compare_guardrails/) on attacks that actually work
+- [plug in your own guardrail](examples/02_plug_in_your_guardrail/) with the `module:callable` contract
+- [test a deployed app](examples/03_test_a_deployed_app/) through its own endpoint
+- [run your own payloads](examples/04_your_own_payloads/) instead of the generated pool
+- [fail a build on regression](examples/05_ci_regression_gate/) in CI
 
 ## CLI
 

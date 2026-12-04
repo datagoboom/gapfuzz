@@ -1,0 +1,32 @@
+# Example GitHub Actions job. Copy into .github/workflows/ and adjust.
+#
+# Model weights are large, so a hosted runner spends most of its time
+# downloading them. Cache .hf_cache between runs, keep --limit modest, or use a
+# self-hosted runner with the weights already present.
+name: guardrail-gate
+
+on:
+  pull_request:
+    paths:
+      - "guardrail/**"        # run only when the filter config changes
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache model weights
+        uses: actions/cache@v4
+        with:
+          path: .hf_cache
+          key: hf-cache-${{ runner.os }}
+
+      - name: Install
+        run: pip install -e '.[hf]'
+
+      - name: Guardrail regression gate
+        run: ./examples/05_ci_regression_gate/gate.sh
