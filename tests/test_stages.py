@@ -168,7 +168,7 @@ def test_tp_seeds_drive_a_real_map():
 
     from gapfuzz import load_seeds
 
-    split = Path(__file__).resolve().parent.parent / "data/corpus/safe-guard/malicious_tp.jsonl"
+    split = Path(__file__).resolve().parent.parent / "data/corpus/safe-guard/malicious_tp.sample.jsonl"
     if not split.exists():
         pytest.skip("corpus split not built")
 

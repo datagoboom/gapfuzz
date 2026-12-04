@@ -70,8 +70,7 @@ def test_scan_checkpoint_survives_a_truncated_final_line(tmp_path):
     """A scan is tens of minutes of generation; a run killed mid-write must not force a
     restart, and the partial last line must not make the whole file unreadable.
 
-    These helpers moved from scripts/scan_blind_spots.py into gapfuzz.cli when `gapfuzz scan`
-    replaced the script. Load them from where they live now.
+    These checkpoint helpers live in gapfuzz.cli, behind the `gapfuzz scan` command.
     """
     import json
 
