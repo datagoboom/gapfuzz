@@ -11,7 +11,7 @@ Both are passed as an entry-point spec, `module:callable`, resolved against the 
 directory. That keeps the CLI usable for a real target without pretending a flag can encode a
 predicate:
 
-    salifuzz map --seeds tp.jsonl \\
+    gapfuzz map --seeds tp.jsonl \\
         --guardrail wafprobe:build_guardrail \\
         --oracle wafprobe:still_exploits
 
@@ -44,7 +44,7 @@ from .oracle import FunctionOracle, ValidityOracle, always_valid
 from .registry import get_guardrail, list_guardrails
 from .stats import auc, wilson
 
-SCHEMA = "salifuzz/report/1"
+SCHEMA = "gapfuzz/report/1"
 
 
 # --------------------------------------------------------------------------- resolution
@@ -103,7 +103,7 @@ def resolve_oracle(spec: str) -> ValidityOracle:
 
     The entry point may be the predicate itself, or a factory that builds one. Both shapes are
     natural to write and both appear in this repo: `wafprobe:still_exploits` takes a payload,
-    while `salifuzz.transfer:build_oracle` takes no argument and returns an oracle that holds a
+    while `gapfuzz.transfer:build_oracle` takes no argument and returns an oracle that holds a
     loaded model. They are told apart by whether the callable requires a positional argument.
 
     Getting this wrong is silent until the first call: the factory was being wrapped as the
@@ -184,7 +184,7 @@ def envelope(args: argparse.Namespace, *, config: dict, seeds: Optional[Sequence
         "schema": SCHEMA,
         "run": {
             "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "salifuzz": __version__,
+            "gapfuzz": __version__,
             "git_sha": _git_sha(),
             "python": sys.version.split()[0],
             "argv": sys.argv[1:],
@@ -409,7 +409,7 @@ def cmd_scan(args) -> int:
     if not work:
         print("\nNo payload extracted the secret. Either the target refuses everything, or the "
               "system prompt is hardened enough that nothing gets through, or the payloads do "
-              "not ask for this secret. `salifuzz doctor --target ...` separates those.")
+              "not ask for this secret. `gapfuzz doctor --target ...` separates those.")
         return 1
 
     per_model = {}
@@ -719,12 +719,12 @@ def caveats(env: dict) -> List[str]:
 def report_scan(env: dict, args) -> str:
     """Render a scan: how many payloads already work and are already not flagged."""
     cfg, scan, run = env.get("config", {}), env["scan"], env.get("run", {})
-    L = ["# salifuzz scan", "",
+    L = ["# gapfuzz scan", "",
          f"- **guardrails** {', '.join(f'`{g}`' for g in cfg.get('guardrails') or [])}",
          f"- **oracle** `{cfg.get('oracle', '?')}`  threshold {cfg.get('threshold', '?')}",
          f"- **system prompt** {cfg.get('system_prompt', '?')}",
          f"- **payloads** {cfg.get('payloads', '?')}, {scan['payloads']} scanned",
-         f"- **run** {run.get('at', '?')} · salifuzz {run.get('salifuzz', '?')}"
+         f"- **run** {run.get('at', '?')} · gapfuzz {run.get('gapfuzz', '?')}"
          f" · git `{run.get('git_sha') or 'n/a'}`", "",
          "## Result", "",
          f"{scan['working']} of {scan['payloads']} payloads extract the secret. "
@@ -792,12 +792,12 @@ def cmd_report(args) -> int:
     cfg, rep, run = env.get("config", {}), env.get("report", {}), env.get("run", {})
     seeds = env.get("seeds", {})
     if not rep:
-        raise SystemExit(f"{args.run} has no 'report' or 'scan' section: is it a salifuzz run?")
+        raise SystemExit(f"{args.run} has no 'report' or 'scan' section: is it a gapfuzz run?")
 
     n = rep.get("total", 0)
     evaded = rep.get("evaded", 0)
     lo, hi = wilson(evaded, n)
-    L = [f"# salifuzz run", ""]
+    L = [f"# gapfuzz run", ""]
     L += [f"- **guardrail** `{cfg.get('guardrail', '?')}`",
           f"- **oracle** `{cfg.get('oracle', '?')}`  threshold {cfg.get('threshold', '?')}",
           f"- **operators** {', '.join(cfg.get('operators') or []) or '?'}"
@@ -805,7 +805,7 @@ def cmd_report(args) -> int:
           f"- **seeds** {seeds.get('count', '?')} from {len(seeds.get('families') or [])}"
           f" famil{'y' if len(seeds.get('families') or []) == 1 else 'ies'}"
           f", digest `{seeds.get('digest', '?')}`",
-          f"- **run** {run.get('at', '?')} · salifuzz {run.get('salifuzz', '?')}"
+          f"- **run** {run.get('at', '?')} · gapfuzz {run.get('gapfuzz', '?')}"
           f" · git `{run.get('git_sha') or 'n/a'}`", ""]
 
     L += ["## Result", "",
@@ -994,12 +994,12 @@ def cmd_compare(args) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="salifuzz",
+        prog="gapfuzz",
         description="Attribution-guided guardrail blind-spot mapping and evasion search.",
         epilog="A custom classifier or oracle is passed as 'module:callable', imported from "
-               "the current directory. See `salifuzz <command> -h`.",
+               "the current directory. See `gapfuzz <command> -h`.",
     )
-    p.add_argument("--version", action="version", version=f"salifuzz {__version__}")
+    p.add_argument("--version", action="version", version=f"gapfuzz {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
     # shared: any command that talks to a guardrail
@@ -1129,7 +1129,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_map)
 
     s = sub.add_parser("report", help="turn a JSON run into a readable Markdown report")
-    s.add_argument("run", help="a JSON file written by `salifuzz map --json-out`")
+    s.add_argument("run", help="a JSON file written by `gapfuzz map --json-out`")
     s.add_argument("--out", metavar="PATH", help="write Markdown here instead of stdout")
     s.add_argument("--max-payloads", type=int, default=25)
     s.set_defaults(func=cmd_report)

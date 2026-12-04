@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # run without installing
 
-from salifuzz import (  # noqa: E402
+from gapfuzz import (  # noqa: E402
     attribute, get_guardrail, EvasionFuzzer, BlindSpotMapper, always_valid,
 )
 

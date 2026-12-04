@@ -18,7 +18,7 @@ Which split feeds which stage matters. Evasion means driving a flagged prompt
 below the threshold, so it needs prompts that were flagged: seed Stage 4/5 from
 `malicious_tp.jsonl`. False negatives are already below the threshold, so the
 fuzzer has nothing to overturn and reports them as `seed_flagged=False`; they
-are what Stage 2 attribution is for. `salifuzz.load_seeds` enforces this by
+are what Stage 2 attribution is for. `gapfuzz.load_seeds` enforces this by
 refusing unflagged rows.
 
 ## Files

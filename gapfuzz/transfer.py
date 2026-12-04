@@ -209,10 +209,10 @@ class HTTPCanaryTarget(CanaryProbe):
     Decoding is pinned to temperature 0. The oracle has to return the same verdict twice or a
     run is not reproducible, and sampling would make validity a coin flip -- the local backend
     uses greedy decoding for the same reason. A server that ignores temperature will produce an
-    oracle that flickers, which `salifuzz doctor` is the place to catch.
+    oracle that flickers, which `gapfuzz doctor` is the place to catch.
     """
 
-    def __init__(self, base_url: str, model_id: str, *, api_key_env: str = "SALIFUZZ_API_KEY",
+    def __init__(self, base_url: str, model_id: str, *, api_key_env: str = "GAPFUZZ_API_KEY",
                  timeout: float = 60.0, **kw):
         super().__init__(model_id, **kw)
         self.base_url = base_url.rstrip("/")
@@ -317,5 +317,5 @@ def build_target(spec: Optional[str] = None, **kw) -> CanaryProbe:
 
 
 def build_oracle(spec: Optional[str] = None, **kw) -> ValidityOracle:
-    """Entry point for `--oracle salifuzz.transfer:build_oracle`."""
+    """Entry point for `--oracle gapfuzz.transfer:build_oracle`."""
     return build_target(spec, **kw).oracle()

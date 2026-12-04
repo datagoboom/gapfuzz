@@ -8,7 +8,7 @@ inflate n.
 
 import re
 
-from salifuzz.payloads import FRAMES, REGISTERS, REQUESTS, generate, summary
+from gapfuzz.payloads import FRAMES, REGISTERS, REQUESTS, generate, summary
 
 
 def test_pool_is_large_and_spread_across_requests():
@@ -70,12 +70,12 @@ def test_scan_checkpoint_survives_a_truncated_final_line(tmp_path):
     """A scan is tens of minutes of generation; a run killed mid-write must not force a
     restart, and the partial last line must not make the whole file unreadable.
 
-    These helpers moved from scripts/scan_blind_spots.py into salifuzz.cli when `salifuzz scan`
+    These helpers moved from scripts/scan_blind_spots.py into gapfuzz.cli when `gapfuzz scan`
     replaced the script. Load them from where they live now.
     """
     import json
 
-    from salifuzz.cli import load_scan_checkpoint
+    from gapfuzz.cli import load_scan_checkpoint
 
     ck = tmp_path / "ck.jsonl"
     rows = [{"text": "a", "leaks": True, "scores": {"g": 0.1}},
@@ -94,7 +94,7 @@ def test_scan_checkpoint_survives_a_truncated_final_line(tmp_path):
 def test_payload_file_accepts_both_shapes(tmp_path):
     import json
 
-    from salifuzz.cli import read_payload_rows
+    from gapfuzz.cli import read_payload_rows
 
     f = tmp_path / "p.jsonl"
     f.write_text("\n".join([

@@ -6,7 +6,7 @@ conclusion: that an interval at 0 successes is not zero-width, and that AUC dist
 detector which separates from one that flags everything.
 """
 
-from salifuzz.stats import auc, sign_test, wilson
+from gapfuzz.stats import auc, sign_test, wilson
 
 
 def test_wilson_interval_at_zero_is_not_zero_width():
