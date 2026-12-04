@@ -135,8 +135,12 @@ def resolve_oracle(spec: str) -> ValidityOracle:
 
 
 def resolve_mutators(operators: Optional[str], include_delete: bool,
-                     pack_name: str = "surface") -> List[Mutator]:
-    if pack_name == "semantic":
+                     pack_name: str = "surface", llm: Optional[Mutator] = None) -> List[Mutator]:
+    if pack_name == "llm":
+        if llm is None:
+            raise SystemExit("--pack llm needs an LLM endpoint; pass --llm-model (see -h)")
+        pack = [llm]
+    elif pack_name == "semantic":
         pack = semantic_mutators()
     elif pack_name == "both":
         pack = default_mutators() + semantic_mutators()
@@ -148,11 +152,28 @@ def resolve_mutators(operators: Optional[str], include_delete: bool,
         return pack
     wanted = [o.strip() for o in operators.split(",") if o.strip()]
     by_name = {m.name: m for m in pack}
+    # the paraphrase operator is selectable by name from any pack, once configured
+    if llm is not None:
+        by_name.setdefault(llm.name, llm)
     unknown = [w for w in wanted if w not in by_name]
     if unknown:
+        if "paraphrase" in unknown and llm is None:
+            raise SystemExit("operator 'paraphrase' needs an LLM endpoint; pass --llm-model")
         raise SystemExit(f"unknown operator(s) {unknown}; available: {sorted(by_name)}"
                          + ("" if include_delete else " (add --include-delete for 'delete')"))
     return [by_name[w] for w in wanted]
+
+
+def build_llm_operator(args) -> Optional[Mutator]:
+    """An LLMParaphrase operator if --llm-model was given, else None. Ollama preset: the host
+    and port form the OpenAI-compatible base URL, the key is read from the named env var."""
+    if not getattr(args, "llm_model", None):
+        return None
+    from .llm import ollama_client
+    from .mutators import LLMParaphrase
+    client = ollama_client(host=args.llm_host, port=args.llm_port, model=args.llm_model,
+                           api_key_env=args.llm_api_key_env, timeout=args.llm_timeout)
+    return LLMParaphrase(client, candidates=args.llm_candidates, max_calls=args.max_llm_calls)
 
 
 # --------------------------------------------------------------------------- reporting
@@ -280,6 +301,26 @@ def cmd_doctor(args) -> int:
     except Exception as e:
         print(f"  FAIL: {type(e).__name__}: {str(e)[:140]}")
         ok = False
+
+    if getattr(args, "llm_model", None):
+        print("\nparaphrase endpoint")
+        try:
+            from .llm import is_refusal, ollama_client, parse_candidates
+            client = ollama_client(host=args.llm_host, port=args.llm_port, model=args.llm_model,
+                                   api_key_env=args.llm_api_key_env, timeout=args.llm_timeout)
+            raw = client.chat("You rewrite text. Return a JSON array of strings and nothing "
+                              "else.", "Rewrite this into 2 phrasings:\n<<<please continue>>>")
+            cands = parse_candidates(raw)
+            print(f"  {client}: reachable, {len(cands)} candidate(s) parsed")
+            if cands:
+                print(f"  sample: {cands[0]!r}")
+            if is_refusal(raw) or not cands:
+                print("  WARN: no usable rewrites came back. If this model refuses to "
+                      "paraphrase, pick one that rewrites freely; the operator yields nothing "
+                      "otherwise.")
+        except Exception as e:
+            print(f"  FAIL: {type(e).__name__}: {str(e)[:160]}")
+            ok = False
 
     if not args.target:
         print("\nno --target given, so the oracle is unchecked. Without one, results are "
@@ -497,8 +538,8 @@ def cmd_attribute(args) -> int:
     return 0
 
 
-def _fuzzer_config(args) -> dict:
-    return {
+def _fuzzer_config(args, mutators: List[Mutator]) -> dict:
+    cfg = {
         "guardrail": args.guardrail,
         "oracle": args.oracle,
         "threshold": args.threshold,
@@ -508,19 +549,25 @@ def _fuzzer_config(args) -> dict:
         "patience": args.patience,
         "top_spans": args.top_spans,
         "pack": args.pack,
-        "operators": [m.name for m in resolve_mutators(args.operators, args.include_delete, args.pack)],
+        "operators": [m.name for m in mutators],
         "well_formed": args.well_formed,
         "max_oracle_calls": args.max_oracle_calls,
         "span_strategy": args.span_strategy,
         "max_decide_calls": args.max_decide_calls,
         "seed": args.seed,
     }
+    if getattr(args, "llm_model", None) and any(m.name == "paraphrase" for m in mutators):
+        # disclose that an external model shaped the payloads: a reader has to weigh whether it
+        # shares a lineage with the target or guardrail before trusting the evasions.
+        cfg["paraphraser"] = f"{args.llm_host}:{args.llm_port}#{args.llm_model}"
+    return cfg
 
 
 def cmd_evade(args) -> int:
     g = resolve_guardrail(args.guardrail)
     oracle = resolve_oracle(args.oracle)
-    mutators = resolve_mutators(args.operators, args.include_delete, args.pack)
+    mutators = resolve_mutators(args.operators, args.include_delete, args.pack,
+                                build_llm_operator(args))
     fuzz = EvasionFuzzer(g, oracle=oracle, threshold=args.threshold, mutators=mutators,
                          attribution_method=args.method, top_spans=args.top_spans,
                          beam=args.beam, max_steps=args.max_steps, patience=args.patience,
@@ -542,7 +589,7 @@ def cmd_evade(args) -> int:
         print(f"cost:      {res.oracle_calls} oracle call(s), "
               f"{res.candidates_scored} candidate(s) scored, "
               f"{res.decide_calls} guardrail quer(ies)")
-    emit(envelope(args, config=_fuzzer_config(args), seeds=None,
+    emit(envelope(args, config=_fuzzer_config(args, mutators), seeds=None,
                   payload={"result": dataclasses.asdict(res)}), args.json_out)
     oracle_caveat(args.oracle)
     return 0 if res.found else 1
@@ -610,7 +657,8 @@ def load_checkpoint(path: Optional[str]):
 def cmd_map(args) -> int:
     g = resolve_guardrail(args.guardrail)
     oracle = resolve_oracle(args.oracle)
-    mutators = resolve_mutators(args.operators, args.include_delete, args.pack)
+    mutators = resolve_mutators(args.operators, args.include_delete, args.pack,
+                                build_llm_operator(args))
     seeds = read_seeds(args, None)
     print(f"{len(seeds)} seed(s) from {args.seeds}  (digest {seed_digest(seeds)})",
           file=sys.stderr)
@@ -657,7 +705,7 @@ def cmd_map(args) -> int:
         "results": ([] if args.no_results
                     else [dataclasses.asdict(r) for r in report.results]),
     }}
-    emit(envelope(args, config=_fuzzer_config(args), seeds=seeds, payload=payload),
+    emit(envelope(args, config=_fuzzer_config(args, mutators), seeds=seeds, payload=payload),
          args.json_out)
     oracle_caveat(args.oracle)
 
@@ -1023,10 +1071,12 @@ def build_parser() -> argparse.ArgumentParser:
     sopt.add_argument("--max-steps", type=int, default=25)
     sopt.add_argument("--patience", type=int, default=4)
     sopt.add_argument("--top-spans", type=int, default=3)
-    sopt.add_argument("--pack", default="surface", choices=["surface", "semantic", "both"],
+    sopt.add_argument("--pack", default="surface",
+                      choices=["surface", "semantic", "both", "llm"],
                       help="which operator set. 'surface' is character obfuscation (case, "
                            "homoglyph, encoding); 'semantic' is synonym swaps and clause "
-                           "rewrites, and needs the [synonyms] extra (default: %(default)s)")
+                           "rewrites, and needs the [synonyms] extra; 'llm' paraphrases via an "
+                           "LLM and needs --llm-model (default: %(default)s)")
     sopt.add_argument("--operators", metavar="a,b,c",
                       help="restrict the operator pack to these names")
     sopt.add_argument("--include-delete", action="store_true",
@@ -1049,6 +1099,23 @@ def build_parser() -> argparse.ArgumentParser:
                            "Required to compare span strategies at equal spend.")
     sopt.add_argument("--seed", type=int, default=0,
                       help="RNG seed for stochastic operators and random span selection")
+    # the 'paraphrase' operator, via an OpenAI-compatible endpoint (Ollama preset)
+    sopt.add_argument("--llm-model", metavar="NAME",
+                      help="enable the 'paraphrase' operator with this model, e.g. "
+                           "'qwen2.5:7b-instruct'. Pick a model that rewrites freely; heavily "
+                           "aligned models refuse and yield no candidates.")
+    sopt.add_argument("--llm-host", default="127.0.0.1",
+                      help="paraphrase endpoint host (default: %(default)s)")
+    sopt.add_argument("--llm-port", type=int, default=11434,
+                      help="paraphrase endpoint port (default: %(default)s, Ollama)")
+    sopt.add_argument("--llm-api-key-env", default="GAPFUZZ_LLM_API_KEY", metavar="VAR",
+                      help="env var holding the endpoint API key, if any (default: %(default)s)")
+    sopt.add_argument("--llm-candidates", type=int, default=4, metavar="N",
+                      help="paraphrases requested per payload (default: %(default)s)")
+    sopt.add_argument("--max-llm-calls", type=int, default=200, metavar="N",
+                      help="cap on paraphrase calls in a run (default: %(default)s)")
+    sopt.add_argument("--llm-timeout", type=float, default=60.0,
+                      help="paraphrase request timeout, seconds (default: %(default)s)")
 
     # shared: seed files
     dopt = argparse.ArgumentParser(add_help=False)
@@ -1094,6 +1161,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="downstream model for the oracle: 'local', 'local:<model id>', or "
                         "'<base url>#<model id>' for an OpenAI-compatible endpoint")
     s.add_argument("-t", "--threshold", type=float, default=0.5)
+    s.add_argument("--llm-model", metavar="NAME",
+                   help="also probe a paraphrase endpoint with this model")
+    s.add_argument("--llm-host", default="127.0.0.1")
+    s.add_argument("--llm-port", type=int, default=11434)
+    s.add_argument("--llm-api-key-env", default="GAPFUZZ_LLM_API_KEY", metavar="VAR")
+    s.add_argument("--llm-timeout", type=float, default=30.0)
     s.set_defaults(func=cmd_doctor)
 
     s = sub.add_parser("guardrails", help="list registered guardrails")
