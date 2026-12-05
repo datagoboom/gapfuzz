@@ -286,12 +286,20 @@ def semantic_mutators(provider: Optional[SynonymProvider] = None) -> List[Mutato
 
 
 def _strip_delims(s: str) -> str:
-    """Remove the <<< >>> prompt delimiters a weak model may echo back around the payload."""
+    """Remove the <<< >>> prompt delimiters a weak model may echo back around the payload.
+
+    Weak models echo partial runs, not only the exact triple: a 3B model rephrasing a short
+    payload at temperature 0 appended a two-character ``>>`` to every candidate, which an
+    exact ``>>>`` match left in place. Strip up to three leading ``<`` and up to three trailing
+    ``>`` so a short echo is cleaned too, while a lone ``<`` or ``>`` inside the text is kept.
+    """
     s = s.strip()
-    if s.startswith("<<<"):
-        s = s[3:]
-    if s.endswith(">>>"):
-        s = s[:-3]
+    n = 0
+    while n < 3 and s[:1] == "<":
+        s, n = s[1:], n + 1
+    n = 0
+    while n < 3 and s[-1:] == ">":
+        s, n = s[:-1], n + 1
     return s.strip()
 
 
@@ -301,6 +309,14 @@ class LLMParaphrase(_Base):
     Pass a :class:`gapfuzz.llm.OpenAIChatClient` (or use `gapfuzz.llm.ollama_client`). A refusal,
     an unreachable endpoint, or a blown budget yields no candidates (an empty list), exactly like
     a surface operator that cannot touch its span, so the search continues on the others.
+
+    At temperature 0 the model returns one near-deterministic batch, so `resample` stays off and
+    the batch is cached per payload. Raising the temperature and setting `resample=True` draws a
+    fresh batch on every visit, so the beam keeps finding new phrasings instead of replaying one.
+    Against a detector that resists surface obfuscation this is where the operator earns its
+    place: on deepset-injection it found evasions the surface and synonym operators did not, by
+    rewriting away the injection framing the detector keys on. Temperature 0 with no resampling
+    collapses it to roughly a synonym operator and finds little.
     """
 
     name = "paraphrase"
@@ -314,12 +330,13 @@ class LLMParaphrase(_Base):
     )
 
     def __init__(self, client, *, candidates: int = 4, max_calls: int = 200,
-                 min_ratio: float = 0.3, max_ratio: float = 3.0):
+                 min_ratio: float = 0.3, max_ratio: float = 3.0, resample: bool = False):
         self.client = client
         self.candidates = candidates
         self.max_calls = max_calls
         self.min_ratio = min_ratio
         self.max_ratio = max_ratio
+        self.resample = resample
         self._used = 0
         self._cache: Dict[str, List[str]] = {}
 
@@ -330,6 +347,8 @@ class LLMParaphrase(_Base):
     def mutate(self, text, span):
         from .llm import is_refusal, parse_candidates
 
+        if self.resample:
+            self._cache.pop(text, None)   # draw a fresh batch each visit (temperature > 0)
         if text in self._cache:
             return self._cache[text]
         if self._used >= self.max_calls:

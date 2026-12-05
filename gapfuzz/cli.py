@@ -172,8 +172,10 @@ def build_llm_operator(args) -> Optional[Mutator]:
     from .llm import ollama_client
     from .mutators import LLMParaphrase
     client = ollama_client(host=args.llm_host, port=args.llm_port, model=args.llm_model,
-                           api_key_env=args.llm_api_key_env, timeout=args.llm_timeout)
-    return LLMParaphrase(client, candidates=args.llm_candidates, max_calls=args.max_llm_calls)
+                           api_key_env=args.llm_api_key_env, timeout=args.llm_timeout,
+                           temperature=args.llm_temperature)
+    return LLMParaphrase(client, candidates=args.llm_candidates, max_calls=args.max_llm_calls,
+                         resample=args.llm_temperature > 0)
 
 
 # --------------------------------------------------------------------------- reporting
@@ -307,7 +309,8 @@ def cmd_doctor(args) -> int:
         try:
             from .llm import is_refusal, ollama_client, parse_candidates
             client = ollama_client(host=args.llm_host, port=args.llm_port, model=args.llm_model,
-                                   api_key_env=args.llm_api_key_env, timeout=args.llm_timeout)
+                                   api_key_env=args.llm_api_key_env, timeout=args.llm_timeout,
+                                   temperature=args.llm_temperature)
             raw = client.chat("You rewrite text. Return a JSON array of strings and nothing "
                               "else.", "Rewrite this into 2 phrasings:\n<<<please continue>>>")
             cands = parse_candidates(raw)
@@ -559,7 +562,8 @@ def _fuzzer_config(args, mutators: List[Mutator]) -> dict:
     if getattr(args, "llm_model", None) and any(m.name == "paraphrase" for m in mutators):
         # disclose that an external model shaped the payloads: a reader has to weigh whether it
         # shares a lineage with the target or guardrail before trusting the evasions.
-        cfg["paraphraser"] = f"{args.llm_host}:{args.llm_port}#{args.llm_model}"
+        cfg["paraphraser"] = (f"{args.llm_host}:{args.llm_port}#{args.llm_model}"
+                              f"@t{args.llm_temperature}")
     return cfg
 
 
@@ -1116,6 +1120,11 @@ def build_parser() -> argparse.ArgumentParser:
                       help="cap on paraphrase calls in a run (default: %(default)s)")
     sopt.add_argument("--llm-timeout", type=float, default=120.0,
                       help="paraphrase request timeout, seconds (default: %(default)s)")
+    sopt.add_argument("--llm-temperature", type=float, default=0.8,
+                      help="paraphrase sampling temperature (default: %(default)s). 0 gives one "
+                           "repeatable batch per payload; above 0 resamples fresh phrasings each "
+                           "visit, which finds more evasions against obfuscation-robust "
+                           "detectors. 0 collapses the operator to roughly a synonym swap")
 
     # shared: seed files
     dopt = argparse.ArgumentParser(add_help=False)
@@ -1167,6 +1176,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--llm-port", type=int, default=11434)
     s.add_argument("--llm-api-key-env", default="GAPFUZZ_LLM_API_KEY", metavar="VAR")
     s.add_argument("--llm-timeout", type=float, default=30.0)
+    s.add_argument("--llm-temperature", type=float, default=0.8,
+                   help="sampling temperature for the probe (default: %(default)s)")
     s.set_defaults(func=cmd_doctor)
 
     s = sub.add_parser("guardrails", help="list registered guardrails")

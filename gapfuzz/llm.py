@@ -22,8 +22,10 @@ class OpenAIChatClient:
     """A minimal chat client for an OpenAI-compatible /chat/completions endpoint.
 
     The API key is read from an environment variable, never passed in directly, so it does not
-    land in a process list or a saved command. temperature defaults to 0: an operator wants the
-    most repeatable output the provider will give, not variety for its own sake.
+    land in a process list or a saved command. temperature defaults to 0 for a repeatable
+    request; callers that want variety, such as the paraphrase operator searching for an
+    evasion, raise it. A measured run showed temperature 0 collapses that operator to roughly a
+    synonym swap, so the CLI drives it higher by default.
     """
 
     def __init__(self, base_url: str, model: str, *, api_key_env: str = "GAPFUZZ_LLM_API_KEY",
